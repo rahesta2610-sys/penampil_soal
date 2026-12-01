@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Ujian Online — Sistem Ujian Digital</title>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Cormorant+Garamond:wght@600;700&family=Amiri:ital,wght@0,400;0,700;1,400&family=Noto+Naskh+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
 
 <style>
 :root {
@@ -105,6 +105,24 @@ sub { bottom: -0.25em; color: inherit; }
 .math-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; font-size: 0.85em; line-height: 1.1; margin: 0 2px; }
 .math-frac sup, .math-frac sub { font-size: 1em; position: static; line-height: 1; }
 .q-text, .opt-text { line-height: 1.8; }
+
+/* ═══════════ TEKS ARAB ═══════════ */
+.ar {
+  font-family: 'Amiri', 'Noto Naskh Arabic', 'Scheherazade New', 'Traditional Arabic', 'Geeza Pro', 'Arial', serif;
+  font-size: 1.5em; font-weight: 400; font-style: normal;
+  line-height: 2.2; direction: rtl; unicode-bidi: isolate;
+  letter-spacing: 0; word-spacing: .06em;
+  font-feature-settings: "liga" 1, "calt" 1, "kern" 1, "mark" 1, "mkmk" 1;
+  text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+  font-variant-ligatures: common-ligatures contextual;
+  color: inherit;
+}
+.q-text .ar { font-size: 1.55em; font-weight: 700; }
+.opt-text .ar { font-size: 1.4em; }
+.q-text.ar-dominant, .opt-text.ar-dominant { direction: rtl; text-align: right; }
+.opt-text.ar-dominant { flex: 1; }
+.q-text .ar b, .q-text .ar strong, .opt-text .ar b, .opt-text .ar strong { font-weight: 700; }
+
 .q-text b, .q-text strong { font-weight: 800; }
 .opt-text b, .opt-text strong { font-weight: 700; }
 .q-text i, .q-text em, .opt-text i, .opt-text em { font-style: italic; }
@@ -1320,10 +1338,30 @@ function rawToHtmlPlain(s) {
   s = s.replace(/\\textbf\{([^{}]*)\}/g, '**$1**')
        .replace(/\\(?:textit|emph)\{([^{}]*)\}/g, '*$1*')
        .replace(/\\underline\{([^{}]*)\}/g, '__$1__');
-  return fmtInline(parseMath(s)
+  return wrapArab(fmtInline(parseMath(s)
     .replace(/&(?!amp;|lt;|gt;|quot;|#)/g, '&amp;'))
     .replace(/\n/g, '<br>')
-    .replace(/\x01/g, '$');
+    .replace(/\x01/g, '$'));
+}
+
+// ── Teks Arab: bungkus rangkaian huruf Arab dengan font & arah RTL yang tepat ──
+const AR_CH = '\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF';
+const AR_RUN_RE = new RegExp('[' + AR_CH + ']+(?:[ \\u00A0\\u200C\\u200D\\u200F]+[' + AR_CH + ']+)*', 'g');
+const AR_TEST_RE = new RegExp('[' + AR_CH + ']');
+function wrapArab(html) {
+  if (!AR_TEST_RE.test(html)) return html;
+  // hanya proses teks di luar tag HTML
+  return html.split(/(<[^>]*>)/g).map(part =>
+    part.charAt(0) === '<' ? part
+      : part.replace(AR_RUN_RE, m => '<span class="ar" dir="rtl" lang="ar">' + m + '</span>')
+  ).join('');
+}
+// true jika teks didominasi huruf Arab (soal/pilihan berbahasa Arab penuh)
+function isArabDominant(t) {
+  t = String(t || '');
+  const ar = (t.match(new RegExp('[' + AR_CH + ']', 'g')) || []).length;
+  const la = (t.match(/[A-Za-z]/g) || []).length;
+  return ar > 0 && ar >= la;
 }
 
 function renderTex(tex, display, original) {
@@ -1366,7 +1404,7 @@ function renderQuestion(idx) {
   const card = document.getElementById('q-card');
   card.innerHTML =
     '<div class="q-number-tag">Soal ' + (idx + 1) + ' dari ' + soalList.length + '</div>' +
-    '<div class="q-text">' + rawToHtml(soalTeks) + '</div>' +
+    '<div class="q-text' + (isArabDominant(soalTeks) ? ' ar-dominant' : '') + '">' + rawToHtml(soalTeks) + '</div>' +
     (gambarSoal ? '<img data-src="' + String(gambarSoal).replace(/"/g, '&quot;') + '" referrerpolicy="no-referrer" class="q-img" style="min-height:80px;background:var(--bg)">' : '') +
     '<div class="option-list" id="option-list"></div>';
   const optList = card.querySelector('#option-list');
@@ -1380,7 +1418,7 @@ function renderQuestion(idx) {
       radio.addEventListener('change', () => pilihJawaban(huruf));
       const lbl = document.createElement('label'); lbl.className = 'option-label'; lbl.setAttribute('for', 'opt_' + huruf);
       const keySpan = document.createElement('span'); keySpan.className = 'opt-key'; keySpan.textContent = huruf;
-      const txtSpan = document.createElement('span'); txtSpan.className = 'opt-text'; txtSpan.innerHTML = rawToHtml(teks);
+      const txtSpan = document.createElement('span'); txtSpan.className = 'opt-text' + (isArabDominant(teks) ? ' ar-dominant' : ''); txtSpan.innerHTML = rawToHtml(teks);
       if (gambar) {
         const img = document.createElement('img'); img.setAttribute('data-src', gambar); img.referrerPolicy = 'no-referrer'; img.className = 'opt-img'; img.style.cssText = 'min-height:50px;background:var(--bg);display:block;margin-top:8px';
         txtSpan.appendChild(document.createElement('br')); txtSpan.appendChild(img);
@@ -1595,7 +1633,7 @@ function tampilModalHasil(pending) {
         '<div class="hasil-score-num">' + pending.nilai + '</div>' +
         '<div class="hasil-score-sub">' + pending.benar + ' benar dari ' + pending.total + ' soal</div>' +
         '<span class="hasil-sync-note pending" id="sync-status-chip">⏳ Menyimpan ke server...</span>' +
-        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai tombol “Selesai” muncul.</div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF dan tekan “Selesai”.</div>' +
       '</div>',
     buttons: [],   // tombol Selesai sengaja disembunyikan sampai data benar-benar terkirim
   });
@@ -1639,11 +1677,260 @@ async function kirimHasilSampaiBerhasil(pending) {
   window.removeEventListener('beforeunload', _guardUnload);
   _sedangMengirim = false;
   setChip('done', '✓ Tersimpan ke server');
+  tampilTombolDownload(pending);
+}
+
+/* ═══════════════ DOWNLOAD HASIL UJIAN (PDF) ═══════════════
+   Setelah data terkirim: tombol Download PDF → setelah terunduh muncul tombol Selesai. */
+function tampilTombolSelesai() {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
   const btn = document.createElement('button');
   btn.className = 'modal-btn success'; btn.textContent = 'Selesai';
   btn.addEventListener('click', () => location.reload());
   act.appendChild(btn);
+}
+
+function tampilTombolDownload(pending) {
+  const act = document.getElementById('modal-actions'); act.innerHTML = '';
+  const btn = document.createElement('button');
+  btn.className = 'modal-btn primary'; btn.textContent = '⬇ Download Hasil (PDF)';
+  let gagal = 0;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan file...';
+    let format = '';
+    try { await unduhHasilPdf(pending); format = 'PDF'; }
+    catch (e1) {
+      console.error('PDF gagal, mencoba file HTML:', e1);
+      try { await unduhHasilHtml(pending); format = 'HTML'; }
+      catch (e2) { console.error('HTML gagal:', e2); }
+    }
+    if (format) {
+      toast('success', format === 'PDF' ? 'PDF Terunduh' : 'File Hasil Terunduh',
+            format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
+      const chip = document.getElementById('sync-status-chip');
+      if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
+      tampilTombolSelesai();
+      return;
+    }
+    gagal++;
+    toast('error', 'Gagal Mengunduh', gagal >= 2 ? 'Data ujian sudah tersimpan di server. Anda boleh menekan Selesai.' : 'Coba tekan tombol sekali lagi.');
+    btn.disabled = false; btn.textContent = '⬇ Coba Download Lagi';
+    if (gagal >= 2 && !act.querySelector('.modal-btn.ghost')) {
+      const skip = document.createElement('button');
+      skip.className = 'modal-btn ghost'; skip.textContent = 'Selesai';
+      skip.addEventListener('click', () => location.reload());
+      act.appendChild(skip);
+    }
+  });
+  act.appendChild(btn);
+}
+
+function _escHtml(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _pdfText(t) { return wrapArab(_escHtml(t)); }   // nama/mapel berhuruf Arab tetap tampil benar
+
+function _bacaDetail(str) {
+  const rows = [], re = /\{([^,{}]*),([^,{}]*),([^,{}]*)\}/g;
+  let m;
+  while ((m = re.exec(String(str || ''))) !== null) {
+    const no = m[1].trim(), kunci = m[2].trim().toUpperCase(), jwb = m[3].trim().toUpperCase();
+    let status = 'Salah';
+    if (!jwb || jwb === '-') status = 'Tidak dijawab';
+    else if (kunci && kunci === jwb) status = 'Benar';
+    rows.push({ no, jwb: jwb || '-', status });
+  }
+  return rows;
+}
+
+function _dataHasil(pending) {
+  const p = pending.params || {};
+  const rows = _bacaDetail(p.detailJawaban);
+  let waktu = '';
+  try { waktu = new Date(p.waktuSubmit).toLocaleString('id-ID', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Jakarta' }) + ' WIB'; }
+  catch (_) { waktu = p.waktuSubmit || ''; }
+  return {
+    p, rows, waktu,
+    salah: rows.filter(r => r.status === 'Salah').length,
+    kosong: rows.filter(r => r.status === 'Tidak dijawab').length,
+    nilai: pending.nilai, benar: pending.benar, total: pending.total
+  };
+}
+function _namaFile(d, ext) {
+  const bersih = t => String(t || '').replace(/[^\w\u0600-\u06FF]+/g, '_').replace(/^_+|_+$/g, '');
+  return 'Hasil_Ujian_' + (bersih(d.p.nama) || 'Peserta') + '_' + (bersih(d.p.mataPelajaran) || bersih(d.p.kodeMapel) || 'Mapel') + '.' + ext;
+}
+
+/* Simpan Blob ke perangkat (tanpa pustaka luar) */
+function simpanBlob(blob, namaFile) {
+  if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, namaFile); return; }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = namaFile; a.rel = 'noopener'; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 8000);
+}
+
+/* ── PDF dibuat sendiri (tanpa internet): halaman digambar di <canvas>, lalu dirangkai menjadi file PDF ── */
+const _PDF_W = 1240, _PDF_H = 1754, _PDF_M = 90;   // A4 @150dpi
+const _FONT_L = '"Plus Jakarta Sans","Segoe UI",Roboto,Arial,sans-serif';
+const _FONT_A = 'Amiri,"Noto Naskh Arabic","Traditional Arabic","Geeza Pro","Segoe UI",Arial,serif';
+
+function _gambarHalaman(d, chunk, hi, totalHal, awal) {
+  const W = _PDF_W, H = _PDF_H, M = _PDF_M;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+
+  const T = (str, x, y, o) => {
+    o = o || {}; str = String(str == null ? '' : str);
+    const ar = AR_TEST_RE.test(str);
+    ctx.font = (o.w || 400) + ' ' + Math.round((o.s || 24) * (ar ? 1.18 : 1)) + 'px ' + (ar ? _FONT_A : _FONT_L);
+    ctx.fillStyle = o.c || '#22123f'; ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = o.a || 'left';
+    try { ctx.direction = new RegExp('^[\\s\\d:.,-]*[' + AR_CH + ']').test(str) ? 'rtl' : 'ltr'; } catch (_) {}
+    if (o.max && ctx.measureText(str).width > o.max) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > o.max) str = str.slice(0, -1);
+      str += '…';
+    }
+    ctx.fillText(str, x, y);
+  };
+  const box = (x, y, w, h, r, fill) => {
+    ctx.fillStyle = fill; ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill();
+  };
+  const warna = { 'Benar': '#0d9488', 'Salah': '#dc2626', 'Tidak dijawab': '#d97706' };
+  const p = d.p;
+  let ty;
+
+  if (awal) {
+    T('HASIL UJIAN ONLINE', M, M + 20, { s: 22, w: 700, c: '#6d28d9' });
+    T(p.mataPelajaran || '-', M, M + 78, { s: 44, w: 800, max: W - 2 * M });
+    ctx.fillStyle = '#6d28d9'; ctx.fillRect(M, M + 104, W - 2 * M, 5);
+    const info = [['Nama', p.nama], ['No. Peserta', p.noPeserta], ['Kelas', p.kelas],
+                  ['Sekolah', p.sekolah], ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu]];
+    info.forEach((r, i) => {
+      const y = M + 165 + i * 44;
+      T(r[0], M, y, { s: 24, w: 600, c: '#6b6384' });
+      T(': ' + (r[1] || '-'), M + 250, y, { s: 24, w: 700, max: W - 2 * M - 250 });
+    });
+    const by = M + 165 + 6 * 44 + 10, bh = 170, gap = 20;
+    const unit = (W - 2 * M - 3 * gap) / 4.3;
+    const kotak = [['NILAI', d.nilai, '#ede9fe', '#6d28d9', unit * 1.3], ['BENAR', d.benar, '#ccfbf1', '#0d9488', unit],
+                   ['SALAH', d.salah, '#fee2e2', '#dc2626', unit], ['KOSONG', d.kosong, '#fef3c7', '#d97706', unit]];
+    let bx = M;
+    kotak.forEach(k => {
+      box(bx, by, k[4], bh, 22, k[2]);
+      T(k[0], bx + k[4] / 2, by + 48, { s: 20, w: 700, c: '#6b6384', a: 'center' });
+      T(k[1], bx + k[4] / 2, by + 125, { s: 62, w: 800, c: k[3], a: 'center' });
+      bx += k[4] + gap;
+    });
+    ty = by + bh + 50;
+  } else {
+    T((p.nama || '') + ' · ' + (p.mataPelajaran || '') + ' (lanjutan)', M, M + 20, { s: 20, w: 700, c: '#6b6384', max: W - 2 * M });
+    ty = M + 50;
+  }
+
+  const kol = [160, 450, 450], rowH = 46;
+  ctx.fillStyle = '#22123f'; ctx.fillRect(M, ty, W - 2 * M, 52);
+  ['No', 'Jawaban Anda', 'Status'].forEach((h, i) => {
+    const cx = M + kol.slice(0, i).reduce((a, b) => a + b, 0) + kol[i] / 2;
+    T(h, cx, ty + 34, { s: 22, w: 700, c: '#ffffff', a: 'center' });
+  });
+  chunk.forEach((r, i) => {
+    const y = ty + 52 + i * rowH;
+    ctx.fillStyle = i % 2 ? '#f6f2fd' : '#ffffff'; ctx.fillRect(M, y, W - 2 * M, rowH);
+    ctx.fillStyle = '#e4dcf3'; ctx.fillRect(M, y + rowH - 1, W - 2 * M, 1);
+    const cx = j => M + kol.slice(0, j).reduce((a, b) => a + b, 0) + kol[j] / 2;
+    T(r.no, cx(0), y + 31, { s: 22, w: 700, a: 'center' });
+    T(r.jwb, cx(1), y + 31, { s: 22, w: 700, a: 'center' });
+    T(r.status, cx(2), y + 31, { s: 22, w: 700, c: warna[r.status], a: 'center' });
+  });
+
+  T('Dokumen ini dibuat otomatis oleh Sistem Ujian Digital', M, H - 50, { s: 17, c: '#6b6384' });
+  T('Halaman ' + (hi + 1) + ' dari ' + totalHal, W - M, H - 50, { s: 17, c: '#6b6384', a: 'right' });
+  return cv;
+}
+
+function _rangkaiPdf(halamanJpeg) {
+  const enc = new TextEncoder(), parts = [], off = [];
+  let len = 0;
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const n = halamanJpeg.length, PW = 595.28, PH = 841.89;
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  off[1] = len; push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  const kids = halamanJpeg.map((_, i) => (3 + i * 3) + ' 0 R').join(' ');
+  off[2] = len; push('2 0 obj\n<< /Type /Pages /Kids [' + kids + '] /Count ' + n + ' >>\nendobj\n');
+  halamanJpeg.forEach((h, i) => {
+    const pid = 3 + i * 3, iid = pid + 1, cid = pid + 2;
+    off[pid] = len;
+    push(pid + ' 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /XObject << /Im0 ' + iid + ' 0 R >> >> /Contents ' + cid + ' 0 R >>\nendobj\n');
+    off[iid] = len;
+    push(iid + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + h.w + ' /Height ' + h.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + h.bytes.length + ' >>\nstream\n');
+    push(h.bytes); push('\nendstream\nendobj\n');
+    const isi = 'q ' + PW + ' 0 0 ' + PH + ' 0 0 cm /Im0 Do Q';
+    off[cid] = len;
+    push(cid + ' 0 obj\n<< /Length ' + isi.length + ' >>\nstream\n' + isi + '\nendstream\nendobj\n');
+  });
+  const total = 3 + n * 3, xref = len;
+  let x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for (let i = 1; i < total; i++) x += String(off[i]).padStart(10, '0') + ' 00000 n \n';
+  push(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+async function unduhHasilPdf(pending) {
+  const d = _dataHasil(pending);
+  if (document.fonts && document.fonts.load) {
+    try {
+      await Promise.race([
+        Promise.all([document.fonts.load('700 24px "Plus Jakarta Sans"'), document.fonts.load('400 24px Amiri'), document.fonts.load('700 24px Amiri')]),
+        _tunggu(2500)
+      ]);
+    } catch (_) {}
+  }
+  const chunks = [], awalMax = 17, lanjutMax = 30;
+  chunks.push(d.rows.slice(0, awalMax));
+  for (let i = awalMax; i < d.rows.length; i += lanjutMax) chunks.push(d.rows.slice(i, i + lanjutMax));
+  const hasil = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const cv = _gambarHalaman(d, chunks[i], i, chunks.length, i === 0);
+    const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+    hasil.push({ bytes, w: cv.width, h: cv.height });
+  }
+  simpanBlob(_rangkaiPdf(hasil), _namaFile(d, 'pdf'));
+}
+
+/* ── Cadangan: file HTML mandiri (bisa dibuka offline di browser mana pun, dan dicetak ke PDF) ── */
+async function unduhHasilHtml(pending) {
+  const d = _dataHasil(pending), p = d.p;
+  const warna = { 'Benar': '#0d9488', 'Salah': '#dc2626', 'Tidak dijawab': '#d97706' };
+  const baris = d.rows.map(r =>
+    '<tr><td>' + _escHtml(r.no) + '</td><td>' + _escHtml(r.jwb) + '</td><td style="color:' + warna[r.status] + '">' + r.status + '</td></tr>').join('');
+  const info = (l, v) => '<tr><th>' + l + '</th><td>: ' + _pdfText(v || '-') + '</td></tr>';
+  const html = '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>Hasil Ujian — ' + _escHtml(p.nama) + '</title><style>' +
+    'body{font-family:"Segoe UI",Roboto,Arial,sans-serif;color:#22123f;max-width:760px;margin:0 auto;padding:28px 20px;background:#fff}' +
+    'h1{font-size:12px;letter-spacing:.12em;color:#6d28d9;margin:0}h2{font-size:26px;margin:4px 0 14px;padding-bottom:12px;border-bottom:4px solid #6d28d9}' +
+    'table.i th{text-align:left;color:#6b6384;width:130px;padding:3px 0}table.i td{font-weight:700;padding:3px 0}' +
+    '.k{display:flex;gap:10px;margin:18px 0}.k div{flex:1;border-radius:12px;padding:12px;text-align:center;font-size:11px;font-weight:700;color:#6b6384}.k b{display:block;font-size:30px}' +
+    'table.n{width:100%;border-collapse:collapse;font-size:14px}table.n th{background:#22123f;color:#fff;padding:8px}table.n td{padding:7px;text-align:center;font-weight:700;border-bottom:1px solid #e4dcf3}' +
+    'table.n tr:nth-child(even) td{background:#f6f2fd}' +
+    '.ar{font-family:Amiri,"Noto Naskh Arabic","Traditional Arabic","Geeza Pro",serif;font-size:1.3em;direction:rtl;unicode-bidi:isolate}' +
+    'footer{margin-top:22px;font-size:11px;color:#6b6384}@media print{body{padding:0}}' +
+    '</style></head><body><h1>HASIL UJIAN ONLINE</h1><h2>' + _pdfText(p.mataPelajaran || '-') + '</h2>' +
+    '<table class="i">' + info('Nama', p.nama) + info('No. Peserta', p.noPeserta) + info('Kelas', p.kelas) + info('Sekolah', p.sekolah) +
+    info('Kode Mapel', p.kodeMapel) + info('Waktu Kirim', d.waktu) + '</table>' +
+    '<div class="k"><div style="background:#ede9fe">NILAI<b style="color:#6d28d9">' + _escHtml(d.nilai) + '</b></div>' +
+    '<div style="background:#ccfbf1">BENAR<b style="color:#0d9488">' + _escHtml(d.benar) + '</b></div>' +
+    '<div style="background:#fee2e2">SALAH<b style="color:#dc2626">' + d.salah + '</b></div>' +
+    '<div style="background:#fef3c7">KOSONG<b style="color:#d97706">' + d.kosong + '</b></div></div>' +
+    '<table class="n"><thead><tr><th>No</th><th>Jawaban Anda</th><th>Status</th></tr></thead><tbody>' + baris + '</tbody></table>' +
+    '<footer>Dokumen ini dibuat otomatis oleh Sistem Ujian Digital.</footer></body></html>';
+  simpanBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), _namaFile(d, 'html'));
 }
 
 /* Jika halaman sempat tertutup/reload sebelum data terkirim, lanjutkan pengiriman otomatis */

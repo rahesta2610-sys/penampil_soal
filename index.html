@@ -1806,6 +1806,12 @@ function _klikTautan(href, namaFile) {
   setTimeout(() => a.remove(), 8000);
 }
 async function simpanBlob(blob, namaFile) {
+  // Aplikasi Android (PinWebViewActivity) menyediakan jembatan penyimpanan native → paling andal
+  if (window.AndroidAudio && typeof window.AndroidAudio.downloadBase64File === 'function') {
+    const du = await _blobKeDataUrl(blob);
+    window.AndroidAudio.downloadBase64File(du, namaFile, String(blob.type || 'application/octet-stream').split(';')[0]);
+    return 'android';
+  }
   if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, namaFile); return 'ms'; }
   if (!_isWebView()) {
     const url = URL.createObjectURL(blob);

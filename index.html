@@ -857,13 +857,8 @@ const GAS_URL_JAWABAN_PER_KELAS = {
 /* Normalisasi teks kelas agar cocok dengan key di GAS_URL_JAWABAN_PER_KELAS.
    Contoh: "7 A" -> "7A", "kelas 8-c" -> "8C", " 9j " -> "9J" */
 function normalizeKelas(kelas) {
-  const t = String(kelas || '').toUpperCase().replace(/KELAS/g, ' ').trim();
-  const ROMAWI = { XII: '12', XI: '11', X: '10', IX: '9', VIII: '8', VII: '7', VI: '6' };
-  const m = t.match(/^[^A-Z0-9]*(XII|XI|X|IX|VIII|VII|VI|\d{1,2})[^A-Z0-9]*([A-Z])?(?![A-Z])/);
-  if (m && m[2]) return (ROMAWI[m[1]] || m[1]) + m[2];          // "VII A" / "7-a" / "Kelas 8 C" → 7A / 7A / 8C
-  return t.replace(/[^A-Z0-9]/g, '');
+  return String(kelas || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
-function kelasTerdaftar(kelas) { return !!GAS_URL_JAWABAN_PER_KELAS[normalizeKelas(kelas)]; }
 
 /* Ambil URL Apps Script tujuan pengiriman jawaban berdasarkan kelas siswa aktif.
    Jika kelas tidak dikenali / tidak ada di map, fallback ke GAS_URL_JAWABAN. */
@@ -1577,11 +1572,6 @@ async function prosesSelesai() {
   // Tentukan Apps Script tujuan pengiriman jawaban berdasarkan kelas siswa aktif
   const kelasSiswa   = (siswaAktif && siswaAktif['kelas']) || '';
   const gasUrlTujuan = getGasUrlJawabanUntukKelas(kelasSiswa);
-  const kelasKey     = normalizeKelas(kelasSiswa);
-  const kelasCocok   = kelasTerdaftar(kelasSiswa);
-  const tujuanLabel  = kelasCocok ? 'Server kelas ' + kelasKey
-                                  : '⚠ Kelas “' + kelasSiswa + '” tidak terdaftar → dikirim ke server default (7A)';
-  if (!kelasCocok) console.warn('[KIRIM] Kelas tidak terdaftar di GAS_URL_JAWABAN_PER_KELAS:', kelasSiswa, '→', kelasKey);
 
   // 1. Hitung skor instan — kunci jawaban sudah ada di soalList[i].kunci sejak getSoal
   let benar = 0;
@@ -1607,13 +1597,13 @@ async function prosesSelesai() {
   // 2. Siapkan payload + simpan sebagai "pending" agar tidak hilang bila halaman tertutup / reload
   const pending = {
     pwdMulai: passwordMulaiAktif,
-    gasUrlTujuan, tujuanLabel, kelasCocok,
+    gasUrlTujuan,
     nama: siswaAktif['nama'] || '',
     nilai, benar, total,
     params: {
       submitId: 'sub_' + (siswaAktif['no peserta'] || '') + '_' + kode + '_' + Date.now(),
       noPeserta: siswaAktif['no peserta'] || '', nama: siswaAktif['nama'] || '',
-      kelas: siswaAktif['kelas'] || '', kelasTujuan: kelasKey, sekolah: siswaAktif['sekolah'] || '',
+      kelas: siswaAktif['kelas'] || '', sekolah: siswaAktif['sekolah'] || '',
       kodeMapel: kode, mataPelajaran, passwordSelesai: passInput,
       jawaban: JSON.stringify(jawabanMap), waktuSubmit,
       nilai: nilai, benar: benar, total: total,
@@ -1643,9 +1633,7 @@ function tampilModalHasil(pending) {
         '<div class="hasil-score-num">' + pending.nilai + '</div>' +
         '<div class="hasil-score-sub">' + pending.benar + ' benar dari ' + pending.total + ' soal</div>' +
         '<span class="hasil-sync-note pending" id="sync-status-chip">⏳ Menyimpan ke server...</span>' +
-        '<div style="font-size:11px;color:var(--muted);margin-top:8px;word-break:break-all;">Kode bukti: <b>' + _escHtml((pending.params || {}).submitId || '-') + '</b></div>' +
-        (pending.kelasCocok === false ? '<div style="font-size:11px;color:#dc2626;margin-top:4px;font-weight:700;">' + _escHtml(pending.tujuanLabel || '') + '</div>' : '') +
-        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh hasilnya dan tekan “Selesai”.</div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF, cek nilai, atau tekan “Selesai”.</div>' +
       '</div>',
     buttons: [],   // tombol Selesai sengaja disembunyikan sampai data benar-benar terkirim
   });
@@ -1676,7 +1664,7 @@ async function kirimHasilSampaiBerhasil(pending) {
     setChip('pending', '⏳ Menyimpan ke server... (percobaan ke-' + percobaan + ')');
     try {
       const res = await gasGet('simpanHasilUjian', pending.params, pending.gasUrlTujuan);
-      if (res && (res.success === true || res.success === 'true')) { pending.balasanServer = res; break; }
+      if (res && res.success) break;
     } catch (_) { /* gagal / timeout → ulangi */ }
     setChip('failed', '⚠ Gagal terkirim — mencoba lagi otomatis (percobaan ke-' + percobaan + ')');
     await _tunggu(Math.min(2000 + percobaan * 1000, 8000));
@@ -1688,84 +1676,84 @@ async function kirimHasilSampaiBerhasil(pending) {
   clearSession();
   window.removeEventListener('beforeunload', _guardUnload);
   _sedangMengirim = false;
-  setChip('done', '✓ Tersimpan ke server' + (pending.tujuanLabel && pending.kelasCocok !== false ? ' · ' + pending.tujuanLabel : ''));
-  try {   // riwayat lokal 20 pengiriman terakhir — bahan penelusuran bila data tidak ditemukan di spreadsheet
-    const rw = JSON.parse(localStorage.getItem('exam_riwayat_kirim') || '[]');
-    rw.push({ submitId: pending.params.submitId, noPeserta: pending.params.noPeserta, nama: pending.params.nama,
-              kelas: pending.params.kelas, mapel: pending.params.kodeMapel, tujuan: pending.tujuanLabel || '',
-              url: pending.gasUrlTujuan, balasan: pending.balasanServer || null, waktu: new Date().toISOString() });
-    localStorage.setItem('exam_riwayat_kirim', JSON.stringify(rw.slice(-20)));
-  } catch (_) {}
+  setChip('done', '✓ Tersimpan ke server');
   tampilTombolDownload(pending);
 }
 
 /* ═══════════════ DOWNLOAD HASIL UJIAN (PDF) ═══════════════
    Setelah data terkirim: tombol Download PDF → setelah terunduh muncul tombol Selesai. */
-function tampilTombolSelesai(file) {
+const CEK_NILAI_URL = 'https://castp6980-eng.github.io/cek_nilai/';
+
+/* Tombol: [⬇ Download] [Selesai] berdampingan, lalu [🔍 Cek Nilai] di bawahnya.
+   Setelah file terunduh, tombol cadangan (Unduh Lagi / Bagikan) ditambahkan di atas. */
+function tampilTombolDownload(pending, file) {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
   act.style.flexWrap = 'wrap';
-  const tambah = (label, fn, flex) => {
-    const b = document.createElement('button');
-    b.className = 'modal-btn ghost'; b.style.flex = flex || '1 1 40%'; b.textContent = label;
-    b.addEventListener('click', async () => { try { await fn(); } catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal', 'Coba pilihan lain.'); } });
-    act.appendChild(b);
-  };
+
   if (file) {
     const info = document.createElement('div');
-    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;line-height:1.5;';
-    info.textContent = 'File tersimpan di folder “Download” perangkat (buka aplikasi File / Files / My Files → Download). Belum ada? Pilih cara lain di bawah ini.';
+    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;';
+    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi”' + (bisaBagikan(file) ? ' atau “Bagikan / Simpan ke…”.' : '.');
     act.appendChild(info);
-    tambah('🖼 Lihat / Simpan Gambar', () => tampilLihatHasil(file), '1 1 100%');
-    tambah('⬇ Unduh Ulang (' + (file.nama.split('.').pop() || '').toUpperCase() + ')', () => simpanBlob(file.blob, file.nama).then(() => toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.')));
-    if (!/\.xlsx$/.test(file.nama)) tambah('⬇ Unduh Excel', () => unduhHasilExcel(file.pending).then(() => toast('success', 'Mengunduh', 'File Excel dikirim ke unduhan.')));
-    tambah('⬇ Unduh PDF', () => unduhHasilPdf(file.pending).then(() => toast('success', 'Mengunduh', 'File PDF dikirim ke unduhan.')));
-    tambah('⬇ Unduh HTML', () => unduhHasilHtml(file.pending).then(() => toast('success', 'Mengunduh', 'File HTML dikirim ke unduhan.')));
-    if (bisaBagikan(file)) tambah('📤 Bagikan / Simpan ke…', () => bagikanFile(file), '1 1 100%');
+    const ulang = document.createElement('button');
+    ulang.className = 'modal-btn ghost'; ulang.style.flex = '1 1 40%'; ulang.textContent = '⬇ Unduh Lagi';
+    ulang.addEventListener('click', async () => {
+      try { await simpanBlob(file.blob, file.nama); toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.'); }
+      catch (_) { toast('error', 'Gagal', 'Coba gunakan tombol Bagikan.'); }
+    });
+    act.appendChild(ulang);
+    if (bisaBagikan(file)) {
+      const bag = document.createElement('button');
+      bag.className = 'modal-btn ghost'; bag.style.flex = '1 1 40%'; bag.textContent = '📤 Bagikan / Simpan ke…';
+      bag.addEventListener('click', async () => {
+        try { await bagikanFile(file); }
+        catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal Membagikan', 'Gunakan tombol Unduh Lagi.'); }
+      });
+      act.appendChild(bag);
+    }
   }
-  const btn = document.createElement('button');
-  btn.className = 'modal-btn success'; btn.style.flex = '1 1 100%'; btn.textContent = 'Selesai';
-  btn.addEventListener('click', () => location.reload());
-  act.appendChild(btn);
-}
 
-function tampilTombolDownload(pending) {
-  const act = document.getElementById('modal-actions'); act.innerHTML = '';
+  // Download (kiri) — bersanding dengan Selesai (kanan)
   const btn = document.createElement('button');
-  btn.className = 'modal-btn primary'; btn.textContent = '⬇ Download Hasil (Excel)';
+  btn.className = 'modal-btn primary'; btn.style.flex = '1 1 40%';
+  btn.textContent = file ? '⬇ Download Lagi' : '⬇ Download Hasil (PDF)';
   let gagal = 0;
   btn.addEventListener('click', async () => {
-    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan file...';
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan...';
     let format = '', fileHasil = null;
-    try { fileHasil = await unduhHasilExcel(pending); format = 'Excel'; }
-    catch (e0) {
-      console.error('Excel gagal, mencoba PDF:', e0);
-      try { fileHasil = await unduhHasilPdf(pending); format = 'PDF'; }
-      catch (e1) {
-        console.error('PDF gagal, mencoba file HTML:', e1);
-        try { fileHasil = await unduhHasilHtml(pending); format = 'HTML'; }
-        catch (e2) { console.error('HTML gagal:', e2); }
-      }
+    try { fileHasil = await unduhHasilPdf(pending); format = 'PDF'; }
+    catch (e1) {
+      console.error('PDF gagal, mencoba file HTML:', e1);
+      try { fileHasil = await unduhHasilHtml(pending); format = 'HTML'; }
+      catch (e2) { console.error('HTML gagal:', e2); }
     }
     if (format) {
-      toast('success', format === 'Excel' ? 'Excel Terunduh' : 'File Hasil Terunduh',
-            format === 'Excel' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'Excel tidak bisa dibuat, hasil disimpan sebagai file ' + format + '.');
+      toast('success', format === 'PDF' ? 'PDF Terunduh' : 'File Hasil Terunduh',
+            format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
       const chip = document.getElementById('sync-status-chip');
       if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
-      if (fileHasil && !fileHasil.pending) fileHasil.pending = pending;
-      tampilTombolSelesai(fileHasil);
+      tampilTombolDownload(pending, fileHasil);
       return;
     }
     gagal++;
     toast('error', 'Gagal Mengunduh', gagal >= 2 ? 'Data ujian sudah tersimpan di server. Anda boleh menekan Selesai.' : 'Coba tekan tombol sekali lagi.');
     btn.disabled = false; btn.textContent = '⬇ Coba Download Lagi';
-    if (gagal >= 2 && !act.querySelector('.modal-btn.ghost')) {
-      const skip = document.createElement('button');
-      skip.className = 'modal-btn ghost'; skip.textContent = 'Selesai';
-      skip.addEventListener('click', () => location.reload());
-      act.appendChild(skip);
-    }
   });
   act.appendChild(btn);
+
+  const selesai = document.createElement('button');
+  selesai.className = 'modal-btn success'; selesai.style.flex = '1 1 40%'; selesai.textContent = 'Selesai';
+  selesai.addEventListener('click', () => location.reload());
+  act.appendChild(selesai);
+
+  // Cek Nilai dari server (halaman terpisah, dibuka di tab baru)
+  const cek = document.createElement('button');
+  cek.className = 'modal-btn ghost'; cek.style.flex = '1 1 100%'; cek.textContent = '🔍 Cek Nilai dari Server';
+  cek.addEventListener('click', () => {
+    const w = window.open(CEK_NILAI_URL, '_blank', 'noopener');
+    if (!w) location.href = CEK_NILAI_URL;
+  });
+  act.appendChild(cek);
 }
 
 function _escHtml(t) {
@@ -1831,12 +1819,6 @@ function _klikTautan(href, namaFile) {
   setTimeout(() => a.remove(), 8000);
 }
 async function simpanBlob(blob, namaFile) {
-  // Aplikasi Android (PinWebViewActivity) menyediakan jembatan penyimpanan native → paling andal
-  if (window.AndroidAudio && typeof window.AndroidAudio.downloadBase64File === 'function') {
-    const du = await _blobKeDataUrl(blob);
-    window.AndroidAudio.downloadBase64File(du, namaFile, String(blob.type || 'application/octet-stream').split(';')[0]);
-    return 'android';
-  }
   if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, namaFile); return 'ms'; }
   if (!_isWebView()) {
     const url = URL.createObjectURL(blob);
@@ -1904,13 +1886,13 @@ function _gambarHalaman(d, chunk, hi, totalHal, awal) {
     T(p.mataPelajaran || '-', M, M + 78, { s: 44, w: 800, max: W - 2 * M });
     ctx.fillStyle = '#6d28d9'; ctx.fillRect(M, M + 104, W - 2 * M, 5);
     const info = [['Nama', p.nama], ['No. Peserta', p.noPeserta], ['Kelas', p.kelas],
-                  ['Sekolah', p.sekolah], ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu], ['Kode Bukti', p.submitId]];
+                  ['Sekolah', p.sekolah], ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu]];
     info.forEach((r, i) => {
       const y = M + 165 + i * 44;
       T(r[0], M, y, { s: 24, w: 600, c: '#6b6384' });
       T(': ' + (r[1] || '-'), M + 250, y, { s: 24, w: 700, max: W - 2 * M - 250 });
     });
-    const by = M + 165 + 7 * 44 + 10, bh = 170, gap = 20;
+    const by = M + 165 + 6 * 44 + 10, bh = 170, gap = 20;
     const unit = (W - 2 * M - 3 * gap) / 4.3;
     const kotak = [['NILAI', d.nilai, '#ede9fe', '#6d28d9', unit * 1.3], ['BENAR', d.benar, '#ccfbf1', '#0d9488', unit],
                    ['SALAH', d.salah, '#fee2e2', '#dc2626', unit], ['KOSONG', d.kosong, '#fef3c7', '#d97706', unit]];
@@ -1975,125 +1957,7 @@ function _rangkaiPdf(halamanJpeg) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-/* ── EXCEL (.xlsx) dibuat sendiri tanpa pustaka: paket ZIP (tanpa kompresi) berisi XML lembar kerja ── */
-const _XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-let _crcTabel = null;
-function _crc32(bytes) {
-  if (!_crcTabel) {
-    _crcTabel = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); _crcTabel[n] = c >>> 0; }
-  }
-  let c = 0xFFFFFFFF;
-  for (let i = 0; i < bytes.length; i++) c = _crcTabel[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
-  return (c ^ 0xFFFFFFFF) >>> 0;
-}
-function _zipSimpan(files) {
-  const enc = new TextEncoder(), parts = [], pusat = [];
-  let offset = 0;
-  const now = new Date();
-  const dosT = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
-  const dosD = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
-  files.forEach(f => {
-    const nm = enc.encode(f.name), data = enc.encode(f.data), crc = _crc32(data);
-    const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
-    lh.setUint16(10, dosT, true); lh.setUint16(12, dosD, true); lh.setUint32(14, crc, true);
-    lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, nm.length, true); lh.setUint16(28, 0, true);
-    parts.push(lh.buffer, nm, data);
-    const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
-    ch.setUint16(12, dosT, true); ch.setUint16(14, dosD, true); ch.setUint32(16, crc, true);
-    ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, nm.length, true);
-    ch.setUint32(42, offset, true);
-    pusat.push(ch.buffer, nm);
-    offset += 30 + nm.length + data.length;
-  });
-  const ukuranPusat = pusat.reduce((a, b) => a + (b.byteLength !== undefined ? b.byteLength : b.length), 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
-  end.setUint32(12, ukuranPusat, true); end.setUint32(16, offset, true);
-  return new Blob([...parts, ...pusat, end.buffer], { type: _XLSX_MIME });
-}
-function _xmlEsc(t) {
-  return String(t == null ? '' : t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-function _buatXlsx(d) {
-  const p = d.p;
-  const rows = [];            // tiap baris: array sel [{v, s, n}]
-  const merges = [];
-  const T = (v, s) => ({ v, s: s || 0 });
-  const N = (v, s) => ({ v, s: s || 0, n: true });
-  rows.push([T('HASIL UJIAN ONLINE', 1)]); merges.push('A1:C1');
-  rows.push([T(p.mataPelajaran || '-', 9)]); merges.push('A2:C2');
-  rows.push([]);
-  [['Nama', p.nama], ['No. Peserta', p.noPeserta], ['Kelas', p.kelas], ['Sekolah', p.sekolah],
-   ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu], ['Kode Bukti', p.submitId]].forEach(r => {
-    const rn = rows.length + 1;
-    rows.push([T(r[0], 2), T(r[1] || '-', 3), T('', 3)]); merges.push('B' + rn + ':C' + rn);
-  });
-  rows.push([]);
-  rows.push([T('Nilai', 2), N(Number(d.nilai) || 0, 10)]);
-  rows.push([T('Benar', 2), N(Number(d.benar) || 0, 3)]);
-  rows.push([T('Salah', 2), N(d.salah, 3)]);
-  rows.push([T('Tidak Dijawab', 2), N(d.kosong, 3)]);
-  rows.push([T('Total Soal', 2), N(d.rows.length, 3)]);
-  rows.push([]);
-  rows.push([T('No', 4), T('Jawaban Anda', 4), T('Status', 4)]);
-  const sStatus = { 'Benar': 6, 'Salah': 7, 'Tidak dijawab': 8 };
-  d.rows.forEach(r => {
-    rows.push([/^\d+$/.test(r.no) ? N(Number(r.no), 5) : T(r.no, 5), T(r.jwb, 5), T(r.status, sStatus[r.status] || 5)]);
-  });
-  const kol = i => 'ABC'[i];
-  let sheetData = '';
-  rows.forEach((r, ri) => {
-    if (!r.length) { sheetData += '<row r="' + (ri + 1) + '"/>'; return; }
-    sheetData += '<row r="' + (ri + 1) + '">';
-    r.forEach((c, ci) => {
-      const ref = kol(ci) + (ri + 1);
-      if (c.n) sheetData += '<c r="' + ref + '" s="' + c.s + '"><v>' + c.v + '</v></c>';
-      else sheetData += '<c r="' + ref + '" s="' + c.s + '" t="inlineStr"><is><t xml:space="preserve">' + _xmlEsc(c.v) + '</t></is></c>';
-    });
-    sheetData += '</row>';
-  });
-  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
-  const sheet = H + '<worksheet ' + NS + '><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>' +
-    '<sheetFormatPr defaultRowHeight="18"/><cols><col min="1" max="1" width="18" customWidth="1"/><col min="2" max="2" width="34" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/></cols>' +
-    '<sheetData>' + sheetData + '</sheetData><mergeCells count="' + merges.length + '">' +
-    merges.map(m => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells></worksheet>';
-  const bd = '<border><left style="thin"><color rgb="FFBBB3D0"/></left><right style="thin"><color rgb="FFBBB3D0"/></right><top style="thin"><color rgb="FFBBB3D0"/></top><bottom style="thin"><color rgb="FFBBB3D0"/></bottom><diagonal/></border>';
-  const xf = (font, fill, border, h) => '<xf numFmtId="0" fontId="' + font + '" fillId="' + fill + '" borderId="' + border + '" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="' + (h || 'left') + '" vertical="center" wrapText="1"/></xf>';
-  const styles = H + '<styleSheet ' + NS + '>' +
-    '<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>' +
-    '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF6D28D9"/><name val="Calibri"/></font>' +
-    '<font><b/><sz val="14"/><name val="Calibri"/></font></fonts>' +
-    '<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
-    ['FF22123F', 'FFEDE9FE', 'FFCCFBF1', 'FFFEE2E2', 'FFFEF3C7'].map(c => '<fill><patternFill patternType="solid"><fgColor rgb="' + c + '"/><bgColor indexed="64"/></patternFill></fill>').join('') + '</fills>' +
-    '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' + bd + '</borders>' +
-    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="11">' +
-      xf(0, 0, 0) + xf(3, 0, 0) + xf(1, 3, 1) + xf(0, 0, 1) + xf(2, 2, 1, 'center') + xf(0, 0, 1, 'center') +
-      xf(1, 4, 1, 'center') + xf(1, 5, 1, 'center') + xf(1, 6, 1, 'center') + xf(4, 0, 0) + xf(1, 0, 1, 'left') +
-    '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
-  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  return _zipSimpan([
-    { name: '[Content_Types].xml', data: H + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
-    { name: '_rels/.rels', data: H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + R + '/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
-    { name: 'xl/workbook.xml', data: H + '<workbook ' + NS + ' xmlns:r="' + R + '"><sheets><sheet name="Hasil Ujian" sheetId="1" r:id="rId1"/></sheets></workbook>' },
-    { name: 'xl/_rels/workbook.xml.rels', data: H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + R + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + R + '/styles" Target="styles.xml"/></Relationships>' },
-    { name: 'xl/styles.xml', data: styles },
-    { name: 'xl/worksheets/sheet1.xml', data: sheet }
-  ]);
-}
-async function unduhHasilExcel(pending) {
-  const d = _dataHasil(pending);
-  const file = { blob: _buatXlsx(d), nama: _namaFile(d, 'xlsx'), pending, d };
-  await simpanBlob(file.blob, file.nama);
-  return file;
-}
-
-async function buatHalamanHasil(pending) {
+async function unduhHasilPdf(pending) {
   const d = _dataHasil(pending);
   if (document.fonts && document.fonts.load) {
     try {
@@ -2103,51 +1967,20 @@ async function buatHalamanHasil(pending) {
       ]);
     } catch (_) {}
   }
-  const chunks = [], awalMax = 16, lanjutMax = 30;
+  const chunks = [], awalMax = 17, lanjutMax = 30;
   chunks.push(d.rows.slice(0, awalMax));
   for (let i = awalMax; i < d.rows.length; i += lanjutMax) chunks.push(d.rows.slice(i, i + lanjutMax));
-  const halaman = [];
+  const hasil = [];
   for (let i = 0; i < chunks.length; i++) {
     const cv = _gambarHalaman(d, chunks[i], i, chunks.length, i === 0);
-    const dataUrl = cv.toDataURL('image/jpeg', 0.92);
-    const bin = atob(dataUrl.split(',')[1]), bytes = new Uint8Array(bin.length);
+    const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
     for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-    halaman.push({ bytes, w: cv.width, h: cv.height, dataUrl });
+    hasil.push({ bytes, w: cv.width, h: cv.height });
   }
-  return { d, halaman };
-}
-
-async function unduhHasilPdf(pending) {
-  const { d, halaman } = await buatHalamanHasil(pending);
-  const file = { blob: _rangkaiPdf(halaman), nama: _namaFile(d, 'pdf'), pending, halaman: halaman.map(h => h.dataUrl), d };
+  const file = { blob: _rangkaiPdf(hasil), nama: _namaFile(d, 'pdf') };
   await simpanBlob(file.blob, file.nama);
   return file;
-}
-
-/* Tampilan hasil layar penuh — selalu berhasil di perangkat/WebView apa pun.
-   Siswa bisa tekan lama gambar → Simpan, tombol Simpan Gambar, atau screenshot. */
-async function tampilLihatHasil(file) {
-  let halaman = file.halaman, d = file.d;
-  if (!halaman) {
-    const r = await buatHalamanHasil(file.pending);
-    halaman = r.halaman.map(h => h.dataUrl); d = r.d; file.halaman = halaman; file.d = d;
-  }
-  const lama = document.getElementById('lihat-hasil-overlay'); if (lama) lama.remove();
-  const ov = document.createElement('div');
-  ov.id = 'lihat-hasil-overlay';
-  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#140a2b;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 0 40px;';
-  let h = '<div style="position:sticky;top:0;z-index:2;background:#22123f;color:#fff;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 2px 12px rgba(0,0,0,.4)">' +
-          '<div style="flex:1;font-size:12px;line-height:1.4;font-weight:600">Tekan lama gambar → <b>Simpan gambar</b>, atau gunakan tombol Simpan / screenshot.</div>' +
-          '<button id="lh-tutup" style="border:none;border-radius:10px;padding:10px 16px;font-weight:800;background:#0d9488;color:#fff;font-size:14px">Tutup</button></div>';
-  halaman.forEach((src, i) => {
-    const nm = _namaFile(d, 'jpg').replace(/\.jpg$/, '') + '_hal' + (i + 1) + '.jpg';
-    h += '<div style="max-width:820px;margin:14px auto 0;padding:0 10px">' +
-         '<img src="' + src + '" alt="Hasil ujian halaman ' + (i + 1) + '" style="width:100%;display:block;background:#fff;border-radius:6px">' +
-         '<a href="' + src + '" download="' + _escHtml(nm) + '" style="display:block;margin-top:8px;text-align:center;background:#6d28d9;color:#fff;font-weight:700;font-size:14px;padding:12px;border-radius:10px;text-decoration:none">⬇ Simpan Gambar Halaman ' + (i + 1) + '</a></div>';
-  });
-  ov.innerHTML = h;
-  document.body.appendChild(ov);
-  ov.querySelector('#lh-tutup').addEventListener('click', () => ov.remove());
 }
 
 /* ── Cadangan: file HTML mandiri (bisa dibuka offline di browser mana pun, dan dicetak ke PDF) ── */
@@ -2169,14 +2002,14 @@ async function unduhHasilHtml(pending) {
     'footer{margin-top:22px;font-size:11px;color:#6b6384}@media print{body{padding:0}}' +
     '</style></head><body><h1>HASIL UJIAN ONLINE</h1><h2>' + _pdfText(p.mataPelajaran || '-') + '</h2>' +
     '<table class="i">' + info('Nama', p.nama) + info('No. Peserta', p.noPeserta) + info('Kelas', p.kelas) + info('Sekolah', p.sekolah) +
-    info('Kode Mapel', p.kodeMapel) + info('Waktu Kirim', d.waktu) + info('Kode Bukti', p.submitId) + '</table>' +
+    info('Kode Mapel', p.kodeMapel) + info('Waktu Kirim', d.waktu) + '</table>' +
     '<div class="k"><div style="background:#ede9fe">NILAI<b style="color:#6d28d9">' + _escHtml(d.nilai) + '</b></div>' +
     '<div style="background:#ccfbf1">BENAR<b style="color:#0d9488">' + _escHtml(d.benar) + '</b></div>' +
     '<div style="background:#fee2e2">SALAH<b style="color:#dc2626">' + d.salah + '</b></div>' +
     '<div style="background:#fef3c7">KOSONG<b style="color:#d97706">' + d.kosong + '</b></div></div>' +
     '<table class="n"><thead><tr><th>No</th><th>Jawaban Anda</th><th>Status</th></tr></thead><tbody>' + baris + '</tbody></table>' +
     '<footer>Dokumen ini dibuat otomatis oleh Sistem Ujian Digital.</footer></body></html>';
-  const file = { blob: new Blob([html], { type: 'text/html;charset=utf-8' }), nama: _namaFile(d, 'html'), pending };
+  const file = { blob: new Blob([html], { type: 'text/html;charset=utf-8' }), nama: _namaFile(d, 'html') };
   await simpanBlob(file.blob, file.nama);
   return file;
 }

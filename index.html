@@ -857,8 +857,13 @@ const GAS_URL_JAWABAN_PER_KELAS = {
 /* Normalisasi teks kelas agar cocok dengan key di GAS_URL_JAWABAN_PER_KELAS.
    Contoh: "7 A" -> "7A", "kelas 8-c" -> "8C", " 9j " -> "9J" */
 function normalizeKelas(kelas) {
-  return String(kelas || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const t = String(kelas || '').toUpperCase().replace(/KELAS/g, ' ').trim();
+  const ROMAWI = { XII: '12', XI: '11', X: '10', IX: '9', VIII: '8', VII: '7', VI: '6' };
+  const m = t.match(/^[^A-Z0-9]*(XII|XI|X|IX|VIII|VII|VI|\d{1,2})[^A-Z0-9]*([A-Z])?(?![A-Z])/);
+  if (m && m[2]) return (ROMAWI[m[1]] || m[1]) + m[2];          // "VII A" / "7-a" / "Kelas 8 C" → 7A / 7A / 8C
+  return t.replace(/[^A-Z0-9]/g, '');
 }
+function kelasTerdaftar(kelas) { return !!GAS_URL_JAWABAN_PER_KELAS[normalizeKelas(kelas)]; }
 
 /* Ambil URL Apps Script tujuan pengiriman jawaban berdasarkan kelas siswa aktif.
    Jika kelas tidak dikenali / tidak ada di map, fallback ke GAS_URL_JAWABAN. */
@@ -1572,6 +1577,11 @@ async function prosesSelesai() {
   // Tentukan Apps Script tujuan pengiriman jawaban berdasarkan kelas siswa aktif
   const kelasSiswa   = (siswaAktif && siswaAktif['kelas']) || '';
   const gasUrlTujuan = getGasUrlJawabanUntukKelas(kelasSiswa);
+  const kelasKey     = normalizeKelas(kelasSiswa);
+  const kelasCocok   = kelasTerdaftar(kelasSiswa);
+  const tujuanLabel  = kelasCocok ? 'Server kelas ' + kelasKey
+                                  : '⚠ Kelas “' + kelasSiswa + '” tidak terdaftar → dikirim ke server default (7A)';
+  if (!kelasCocok) console.warn('[KIRIM] Kelas tidak terdaftar di GAS_URL_JAWABAN_PER_KELAS:', kelasSiswa, '→', kelasKey);
 
   // 1. Hitung skor instan — kunci jawaban sudah ada di soalList[i].kunci sejak getSoal
   let benar = 0;
@@ -1597,13 +1607,13 @@ async function prosesSelesai() {
   // 2. Siapkan payload + simpan sebagai "pending" agar tidak hilang bila halaman tertutup / reload
   const pending = {
     pwdMulai: passwordMulaiAktif,
-    gasUrlTujuan,
+    gasUrlTujuan, tujuanLabel, kelasCocok,
     nama: siswaAktif['nama'] || '',
     nilai, benar, total,
     params: {
       submitId: 'sub_' + (siswaAktif['no peserta'] || '') + '_' + kode + '_' + Date.now(),
       noPeserta: siswaAktif['no peserta'] || '', nama: siswaAktif['nama'] || '',
-      kelas: siswaAktif['kelas'] || '', sekolah: siswaAktif['sekolah'] || '',
+      kelas: siswaAktif['kelas'] || '', kelasTujuan: kelasKey, sekolah: siswaAktif['sekolah'] || '',
       kodeMapel: kode, mataPelajaran, passwordSelesai: passInput,
       jawaban: JSON.stringify(jawabanMap), waktuSubmit,
       nilai: nilai, benar: benar, total: total,
@@ -1633,6 +1643,8 @@ function tampilModalHasil(pending) {
         '<div class="hasil-score-num">' + pending.nilai + '</div>' +
         '<div class="hasil-score-sub">' + pending.benar + ' benar dari ' + pending.total + ' soal</div>' +
         '<span class="hasil-sync-note pending" id="sync-status-chip">⏳ Menyimpan ke server...</span>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:8px;word-break:break-all;">Kode bukti: <b>' + _escHtml((pending.params || {}).submitId || '-') + '</b></div>' +
+        (pending.kelasCocok === false ? '<div style="font-size:11px;color:#dc2626;margin-top:4px;font-weight:700;">' + _escHtml(pending.tujuanLabel || '') + '</div>' : '') +
         '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF dan tekan “Selesai”.</div>' +
       '</div>',
     buttons: [],   // tombol Selesai sengaja disembunyikan sampai data benar-benar terkirim
@@ -1664,7 +1676,7 @@ async function kirimHasilSampaiBerhasil(pending) {
     setChip('pending', '⏳ Menyimpan ke server... (percobaan ke-' + percobaan + ')');
     try {
       const res = await gasGet('simpanHasilUjian', pending.params, pending.gasUrlTujuan);
-      if (res && res.success) break;
+      if (res && (res.success === true || res.success === 'true')) { pending.balasanServer = res; break; }
     } catch (_) { /* gagal / timeout → ulangi */ }
     setChip('failed', '⚠ Gagal terkirim — mencoba lagi otomatis (percobaan ke-' + percobaan + ')');
     await _tunggu(Math.min(2000 + percobaan * 1000, 8000));
@@ -1676,7 +1688,14 @@ async function kirimHasilSampaiBerhasil(pending) {
   clearSession();
   window.removeEventListener('beforeunload', _guardUnload);
   _sedangMengirim = false;
-  setChip('done', '✓ Tersimpan ke server');
+  setChip('done', '✓ Tersimpan ke server' + (pending.tujuanLabel && pending.kelasCocok !== false ? ' · ' + pending.tujuanLabel : ''));
+  try {   // riwayat lokal 20 pengiriman terakhir — bahan penelusuran bila data tidak ditemukan di spreadsheet
+    const rw = JSON.parse(localStorage.getItem('exam_riwayat_kirim') || '[]');
+    rw.push({ submitId: pending.params.submitId, noPeserta: pending.params.noPeserta, nama: pending.params.nama,
+              kelas: pending.params.kelas, mapel: pending.params.kodeMapel, tujuan: pending.tujuanLabel || '',
+              url: pending.gasUrlTujuan, balasan: pending.balasanServer || null, waktu: new Date().toISOString() });
+    localStorage.setItem('exam_riwayat_kirim', JSON.stringify(rw.slice(-20)));
+  } catch (_) {}
   tampilTombolDownload(pending);
 }
 
@@ -1879,13 +1898,13 @@ function _gambarHalaman(d, chunk, hi, totalHal, awal) {
     T(p.mataPelajaran || '-', M, M + 78, { s: 44, w: 800, max: W - 2 * M });
     ctx.fillStyle = '#6d28d9'; ctx.fillRect(M, M + 104, W - 2 * M, 5);
     const info = [['Nama', p.nama], ['No. Peserta', p.noPeserta], ['Kelas', p.kelas],
-                  ['Sekolah', p.sekolah], ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu]];
+                  ['Sekolah', p.sekolah], ['Kode Mapel', p.kodeMapel], ['Waktu Kirim', d.waktu], ['Kode Bukti', p.submitId]];
     info.forEach((r, i) => {
       const y = M + 165 + i * 44;
       T(r[0], M, y, { s: 24, w: 600, c: '#6b6384' });
       T(': ' + (r[1] || '-'), M + 250, y, { s: 24, w: 700, max: W - 2 * M - 250 });
     });
-    const by = M + 165 + 6 * 44 + 10, bh = 170, gap = 20;
+    const by = M + 165 + 7 * 44 + 10, bh = 170, gap = 20;
     const unit = (W - 2 * M - 3 * gap) / 4.3;
     const kotak = [['NILAI', d.nilai, '#ede9fe', '#6d28d9', unit * 1.3], ['BENAR', d.benar, '#ccfbf1', '#0d9488', unit],
                    ['SALAH', d.salah, '#fee2e2', '#dc2626', unit], ['KOSONG', d.kosong, '#fef3c7', '#d97706', unit]];
@@ -1960,7 +1979,7 @@ async function buatHalamanHasil(pending) {
       ]);
     } catch (_) {}
   }
-  const chunks = [], awalMax = 17, lanjutMax = 30;
+  const chunks = [], awalMax = 16, lanjutMax = 30;
   chunks.push(d.rows.slice(0, awalMax));
   for (let i = awalMax; i < d.rows.length; i += lanjutMax) chunks.push(d.rows.slice(i, i + lanjutMax));
   const halaman = [];
@@ -2026,7 +2045,7 @@ async function unduhHasilHtml(pending) {
     'footer{margin-top:22px;font-size:11px;color:#6b6384}@media print{body{padding:0}}' +
     '</style></head><body><h1>HASIL UJIAN ONLINE</h1><h2>' + _pdfText(p.mataPelajaran || '-') + '</h2>' +
     '<table class="i">' + info('Nama', p.nama) + info('No. Peserta', p.noPeserta) + info('Kelas', p.kelas) + info('Sekolah', p.sekolah) +
-    info('Kode Mapel', p.kodeMapel) + info('Waktu Kirim', d.waktu) + '</table>' +
+    info('Kode Mapel', p.kodeMapel) + info('Waktu Kirim', d.waktu) + info('Kode Bukti', p.submitId) + '</table>' +
     '<div class="k"><div style="background:#ede9fe">NILAI<b style="color:#6d28d9">' + _escHtml(d.nilai) + '</b></div>' +
     '<div style="background:#ccfbf1">BENAR<b style="color:#0d9488">' + _escHtml(d.benar) + '</b></div>' +
     '<div style="background:#fee2e2">SALAH<b style="color:#dc2626">' + d.salah + '</b></div>' +

@@ -1685,27 +1685,21 @@ async function kirimHasilSampaiBerhasil(pending) {
 function tampilTombolSelesai(file) {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
   act.style.flexWrap = 'wrap';
+  const tambah = (label, fn, flex) => {
+    const b = document.createElement('button');
+    b.className = 'modal-btn ghost'; b.style.flex = flex || '1 1 40%'; b.textContent = label;
+    b.addEventListener('click', async () => { try { await fn(); } catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal', 'Coba pilihan lain.'); } });
+    act.appendChild(b);
+  };
   if (file) {
     const info = document.createElement('div');
-    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;';
-    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi” atau “Bagikan / Simpan ke…”.';
+    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;line-height:1.5;';
+    info.textContent = 'File tidak muncul atau ekstensinya salah? Pilih salah satu cara lain di bawah ini.';
     act.appendChild(info);
-    const ulang = document.createElement('button');
-    ulang.className = 'modal-btn ghost'; ulang.style.flex = '1 1 40%'; ulang.textContent = '⬇ Unduh Lagi';
-    ulang.addEventListener('click', async () => {
-      try { await simpanBlob(file.blob, file.nama); toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.'); }
-      catch (_) { toast('error', 'Gagal', 'Coba gunakan tombol Bagikan.'); }
-    });
-    act.appendChild(ulang);
-    if (bisaBagikan(file)) {
-      const bag = document.createElement('button');
-      bag.className = 'modal-btn ghost'; bag.style.flex = '1 1 40%'; bag.textContent = '📤 Bagikan / Simpan ke…';
-      bag.addEventListener('click', async () => {
-        try { await bagikanFile(file); }
-        catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal Membagikan', 'Gunakan tombol Unduh Lagi.'); }
-      });
-      act.appendChild(bag);
-    }
+    tambah('🖼 Lihat / Simpan Gambar', () => tampilLihatHasil(file), '1 1 100%');
+    tambah('⬇ Unduh PDF Lagi', () => simpanBlob(file.blob, file.nama).then(() => toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.')));
+    tambah('⬇ Unduh HTML', () => unduhHasilHtml(file.pending).then(() => toast('success', 'Mengunduh', 'File HTML dikirim ke unduhan.')));
+    if (bisaBagikan(file)) tambah('📤 Bagikan / Simpan ke…', () => bagikanFile(file), '1 1 100%');
   }
   const btn = document.createElement('button');
   btn.className = 'modal-btn success'; btn.style.flex = '1 1 100%'; btn.textContent = 'Selesai';
@@ -1732,6 +1726,7 @@ function tampilTombolDownload(pending) {
             format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
       const chip = document.getElementById('sync-status-chip');
       if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
+      if (fileHasil && !fileHasil.pending) fileHasil.pending = pending;
       tampilTombolSelesai(fileHasil);
       return;
     }
@@ -1949,7 +1944,7 @@ function _rangkaiPdf(halamanJpeg) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-async function unduhHasilPdf(pending) {
+async function buatHalamanHasil(pending) {
   const d = _dataHasil(pending);
   if (document.fonts && document.fonts.load) {
     try {
@@ -1962,17 +1957,48 @@ async function unduhHasilPdf(pending) {
   const chunks = [], awalMax = 17, lanjutMax = 30;
   chunks.push(d.rows.slice(0, awalMax));
   for (let i = awalMax; i < d.rows.length; i += lanjutMax) chunks.push(d.rows.slice(i, i + lanjutMax));
-  const hasil = [];
+  const halaman = [];
   for (let i = 0; i < chunks.length; i++) {
     const cv = _gambarHalaman(d, chunks[i], i, chunks.length, i === 0);
-    const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
-    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    const dataUrl = cv.toDataURL('image/jpeg', 0.92);
+    const bin = atob(dataUrl.split(',')[1]), bytes = new Uint8Array(bin.length);
     for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-    hasil.push({ bytes, w: cv.width, h: cv.height });
+    halaman.push({ bytes, w: cv.width, h: cv.height, dataUrl });
   }
-  const file = { blob: _rangkaiPdf(hasil), nama: _namaFile(d, 'pdf') };
+  return { d, halaman };
+}
+
+async function unduhHasilPdf(pending) {
+  const { d, halaman } = await buatHalamanHasil(pending);
+  const file = { blob: _rangkaiPdf(halaman), nama: _namaFile(d, 'pdf'), pending, halaman: halaman.map(h => h.dataUrl), d };
   await simpanBlob(file.blob, file.nama);
   return file;
+}
+
+/* Tampilan hasil layar penuh — selalu berhasil di perangkat/WebView apa pun.
+   Siswa bisa tekan lama gambar → Simpan, tombol Simpan Gambar, atau screenshot. */
+async function tampilLihatHasil(file) {
+  let halaman = file.halaman, d = file.d;
+  if (!halaman) {
+    const r = await buatHalamanHasil(file.pending);
+    halaman = r.halaman.map(h => h.dataUrl); d = r.d; file.halaman = halaman; file.d = d;
+  }
+  const lama = document.getElementById('lihat-hasil-overlay'); if (lama) lama.remove();
+  const ov = document.createElement('div');
+  ov.id = 'lihat-hasil-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#140a2b;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 0 40px;';
+  let h = '<div style="position:sticky;top:0;z-index:2;background:#22123f;color:#fff;padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:0 2px 12px rgba(0,0,0,.4)">' +
+          '<div style="flex:1;font-size:12px;line-height:1.4;font-weight:600">Tekan lama gambar → <b>Simpan gambar</b>, atau gunakan tombol Simpan / screenshot.</div>' +
+          '<button id="lh-tutup" style="border:none;border-radius:10px;padding:10px 16px;font-weight:800;background:#0d9488;color:#fff;font-size:14px">Tutup</button></div>';
+  halaman.forEach((src, i) => {
+    const nm = _namaFile(d, 'jpg').replace(/\.jpg$/, '') + '_hal' + (i + 1) + '.jpg';
+    h += '<div style="max-width:820px;margin:14px auto 0;padding:0 10px">' +
+         '<img src="' + src + '" alt="Hasil ujian halaman ' + (i + 1) + '" style="width:100%;display:block;background:#fff;border-radius:6px">' +
+         '<a href="' + src + '" download="' + _escHtml(nm) + '" style="display:block;margin-top:8px;text-align:center;background:#6d28d9;color:#fff;font-weight:700;font-size:14px;padding:12px;border-radius:10px;text-decoration:none">⬇ Simpan Gambar Halaman ' + (i + 1) + '</a></div>';
+  });
+  ov.innerHTML = h;
+  document.body.appendChild(ov);
+  ov.querySelector('#lh-tutup').addEventListener('click', () => ov.remove());
 }
 
 /* ── Cadangan: file HTML mandiri (bisa dibuka offline di browser mana pun, dan dicetak ke PDF) ── */
@@ -2001,7 +2027,7 @@ async function unduhHasilHtml(pending) {
     '<div style="background:#fef3c7">KOSONG<b style="color:#d97706">' + d.kosong + '</b></div></div>' +
     '<table class="n"><thead><tr><th>No</th><th>Jawaban Anda</th><th>Status</th></tr></thead><tbody>' + baris + '</tbody></table>' +
     '<footer>Dokumen ini dibuat otomatis oleh Sistem Ujian Digital.</footer></body></html>';
-  const file = { blob: new Blob([html], { type: 'text/html;charset=utf-8' }), nama: _namaFile(d, 'html') };
+  const file = { blob: new Blob([html], { type: 'text/html;charset=utf-8' }), nama: _namaFile(d, 'html'), pending };
   await simpanBlob(file.blob, file.nama);
   return file;
 }

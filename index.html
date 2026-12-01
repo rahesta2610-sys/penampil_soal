@@ -1682,10 +1682,33 @@ async function kirimHasilSampaiBerhasil(pending) {
 
 /* ═══════════════ DOWNLOAD HASIL UJIAN (PDF) ═══════════════
    Setelah data terkirim: tombol Download PDF → setelah terunduh muncul tombol Selesai. */
-function tampilTombolSelesai() {
+function tampilTombolSelesai(file) {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
+  act.style.flexWrap = 'wrap';
+  if (file) {
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;';
+    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi” atau “Bagikan / Simpan ke…”.';
+    act.appendChild(info);
+    const ulang = document.createElement('button');
+    ulang.className = 'modal-btn ghost'; ulang.style.flex = '1 1 40%'; ulang.textContent = '⬇ Unduh Lagi';
+    ulang.addEventListener('click', async () => {
+      try { await simpanBlob(file.blob, file.nama); toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.'); }
+      catch (_) { toast('error', 'Gagal', 'Coba gunakan tombol Bagikan.'); }
+    });
+    act.appendChild(ulang);
+    if (bisaBagikan(file)) {
+      const bag = document.createElement('button');
+      bag.className = 'modal-btn ghost'; bag.style.flex = '1 1 40%'; bag.textContent = '📤 Bagikan / Simpan ke…';
+      bag.addEventListener('click', async () => {
+        try { await bagikanFile(file); }
+        catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal Membagikan', 'Gunakan tombol Unduh Lagi.'); }
+      });
+      act.appendChild(bag);
+    }
+  }
   const btn = document.createElement('button');
-  btn.className = 'modal-btn success'; btn.textContent = 'Selesai';
+  btn.className = 'modal-btn success'; btn.style.flex = '1 1 100%'; btn.textContent = 'Selesai';
   btn.addEventListener('click', () => location.reload());
   act.appendChild(btn);
 }
@@ -1697,11 +1720,11 @@ function tampilTombolDownload(pending) {
   let gagal = 0;
   btn.addEventListener('click', async () => {
     btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan file...';
-    let format = '';
-    try { await unduhHasilPdf(pending); format = 'PDF'; }
+    let format = '', fileHasil = null;
+    try { fileHasil = await unduhHasilPdf(pending); format = 'PDF'; }
     catch (e1) {
       console.error('PDF gagal, mencoba file HTML:', e1);
-      try { await unduhHasilHtml(pending); format = 'HTML'; }
+      try { fileHasil = await unduhHasilHtml(pending); format = 'HTML'; }
       catch (e2) { console.error('HTML gagal:', e2); }
     }
     if (format) {
@@ -1709,7 +1732,7 @@ function tampilTombolDownload(pending) {
             format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
       const chip = document.getElementById('sync-status-chip');
       if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
-      tampilTombolSelesai();
+      tampilTombolSelesai(fileHasil);
       return;
     }
     gagal++;
@@ -1761,14 +1784,60 @@ function _namaFile(d, ext) {
   return 'Hasil_Ujian_' + (bersih(d.p.nama) || 'Peserta') + '_' + (bersih(d.p.mataPelajaran) || bersih(d.p.kodeMapel) || 'Mapel') + '.' + ext;
 }
 
-/* Simpan Blob ke perangkat (tanpa pustaka luar) */
-function simpanBlob(blob, namaFile) {
-  if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, namaFile); return; }
-  const url = URL.createObjectURL(blob);
+/* ═══ DOWNLOAD UNIVERSAL ═══
+   Desktop/browser biasa  → tautan blob + atribut download
+   WebView / browser dalam aplikasi → tautan data: (jenis file ikut terbawa, ekstensi tidak salah tebak)
+   Cadangan terakhir      → buka file di tab baru
+   Tambahan               → tombol "Bagikan / Simpan ke…" (Web Share) bila perangkat mendukung */
+function _isWebView() {
+  const ua = navigator.userAgent || '';
+  if (/; wv\)|\bwv\b/i.test(ua)) return true;                                              // Android WebView
+  if (/Android/i.test(ua) && /Version\/[\d.]+/.test(ua) && /Chrome\//.test(ua)) return true; // WebView lama
+  if (/iPhone|iPad|iPod/i.test(ua) && !/Safari\//.test(ua)) return true;                    // WKWebView iOS
+  if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|GSA\//i.test(ua)) return true;             // browser dalam aplikasi
+  return false;
+}
+function _blobKeDataUrl(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result); r.onerror = () => rej(r.error || new Error('Gagal membaca file'));
+    r.readAsDataURL(blob);
+  });
+}
+function _klikTautan(href, namaFile) {
   const a = document.createElement('a');
-  a.href = url; a.download = namaFile; a.rel = 'noopener'; a.style.display = 'none';
+  a.href = href; a.download = namaFile; a.rel = 'noopener'; a.style.display = 'none';
   document.body.appendChild(a); a.click();
-  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 8000);
+  setTimeout(() => a.remove(), 8000);
+}
+async function simpanBlob(blob, namaFile) {
+  if (navigator.msSaveOrOpenBlob) { navigator.msSaveOrOpenBlob(blob, namaFile); return 'ms'; }
+  if (!_isWebView()) {
+    const url = URL.createObjectURL(blob);
+    _klikTautan(url, namaFile);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+    return 'blob';
+  }
+  try {
+    const du = await _blobKeDataUrl(blob);
+    _klikTautan(du, namaFile);
+    return 'data';
+  } catch (_) {
+    const url = URL.createObjectURL(blob);
+    const w = window.open(url, '_blank');
+    if (!w) { location.href = url; }
+    return 'tab';
+  }
+}
+function bisaBagikan(file) {
+  try {
+    if (!navigator.share || !navigator.canShare || typeof File === 'undefined') return false;
+    return navigator.canShare({ files: [new File([file.blob], file.nama, { type: file.blob.type })] });
+  } catch (_) { return false; }
+}
+async function bagikanFile(file) {
+  const f = new File([file.blob], file.nama, { type: file.blob.type });
+  await navigator.share({ files: [f], title: 'Hasil Ujian' });
 }
 
 /* ── PDF dibuat sendiri (tanpa internet): halaman digambar di <canvas>, lalu dirangkai menjadi file PDF ── */
@@ -1901,7 +1970,9 @@ async function unduhHasilPdf(pending) {
     for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
     hasil.push({ bytes, w: cv.width, h: cv.height });
   }
-  simpanBlob(_rangkaiPdf(hasil), _namaFile(d, 'pdf'));
+  const file = { blob: _rangkaiPdf(hasil), nama: _namaFile(d, 'pdf') };
+  await simpanBlob(file.blob, file.nama);
+  return file;
 }
 
 /* ── Cadangan: file HTML mandiri (bisa dibuka offline di browser mana pun, dan dicetak ke PDF) ── */
@@ -1930,7 +2001,9 @@ async function unduhHasilHtml(pending) {
     '<div style="background:#fef3c7">KOSONG<b style="color:#d97706">' + d.kosong + '</b></div></div>' +
     '<table class="n"><thead><tr><th>No</th><th>Jawaban Anda</th><th>Status</th></tr></thead><tbody>' + baris + '</tbody></table>' +
     '<footer>Dokumen ini dibuat otomatis oleh Sistem Ujian Digital.</footer></body></html>';
-  simpanBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), _namaFile(d, 'html'));
+  const file = { blob: new Blob([html], { type: 'text/html;charset=utf-8' }), nama: _namaFile(d, 'html') };
+  await simpanBlob(file.blob, file.nama);
+  return file;
 }
 
 /* Jika halaman sempat tertutup/reload sebelum data terkirim, lanjutkan pengiriman otomatis */

@@ -803,9 +803,9 @@ body::before {
    data/spreadsheet soal yang sama) di bawah ini. Baris yang masih
    berisi 'GANTI_...' akan diabaikan otomatis. */
 const GAS_URL_SOAL_LIST = [
-  'https://script.google.com/macros/s/AKfycbzpUnY_LfdZnAuHErJqb9MOizi1LFy7tZlkjXuarP57aiAER4RuCykqnaJ3RiRJ-r5Z/exec',
-  'https://script.google.com/macros/s/AKfycby5Z9rcjrIP1dP3prvUeMUgY4f_hBjwQSsaIO0L0klOt8GoyzpW0bEAUaTgH-_t1dLn2Q/exec', // server 2
-  'https://script.google.com/macros/s/AKfycbzpQCh3rrvHyrtasSDui5P7S4X_sDV7b0Yk06vWeXcQHkmOOzpqhSW8UuLBXJ8ZqXhAJg/exec',  // server 3
+  'https://script.google.com/macros/s/AKfycbxs_657Gchqar2tNt98-ZuzXrn4CDQC5RFNcht6DhchW986T0gJ39VsHV6fKz6slVXigw/exec',
+  'https://script.google.com/macros/s/AKfycbxcEyD5OJOVaVUiKS-eJWS5poMWq5A7vUfci9QQPoE0cwjUUzlcMWHO1Y4yTJMsuxlJmA/exec', // server 2
+  'https://script.google.com/macros/s/AKfycbwxw0nOeUIp_oCw4dRC0VfmFs0eASV5RgYtTp6CAEka9gr7NrRj2DwRR-nckByeXgrN/exec',  // server 3
   'https://script.google.com/macros/s/AKfycbzKTJSd9C4E4VpYD4Z38MHcIgpL_9c7h2sBdFzUAdu1OoYYfaZfUog0w1UwMCxz16E4/exec',   // server 4
 ].filter(u => /^https:\/\//.test(u));
 const GAS_URL_SOAL = GAS_URL_SOAL_LIST[0]; // tetap ada untuk kompatibilitas
@@ -1249,7 +1249,7 @@ async function prosesLogin(kode, password) {
   try {
     const res = await gasGet('getSoal', { kode, password });
     if (!res.success) { toast('error', 'Gagal', res.message || 'Tidak dapat memuat soal.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; return; }
-    soalList = acakSoal(res.soalList || []); jawaban = {}; currentIdx = 0; submitCardShown = false;
+    soalList = acakSoal(res.soalList || [], { soal: res.acakSoal !== false, pilihan: res.acakPilihan !== false }); jawaban = {}; currentIdx = 0; submitCardShown = false;
     if (soalList.length === 0) { toast('warn', 'Soal Kosong', 'Tidak ada soal untuk mata pelajaran ini.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; return; }
     kodeMapelAktif = kode; mataPelajaranAktif = res.mataPelajaran || kode;
     passwordSelesaiAktif = res.passwordSelesai || '';
@@ -1271,7 +1271,10 @@ async function prosesLogin(kode, password) {
    kunci, dan saat kirim hasil ke server, agar
    selalu cocok dengan urutan asli di sheet GAS.
    ═══════════════════════════════════════════════════ */
-function acakSoal(list) {
+function acakSoal(list, opt) {
+  opt = opt || {};
+  const acakUrutanSoal = opt.soal !== false;       // default: diacak (sama seperti sebelumnya)
+  const acakPilihan    = opt.pilihan !== false;
   if (!list || list.length === 0) return [];
   const shuffle = arr => arr.sort(() => Math.random() - 0.5);
   const abjad = ['A','B','C','D','E','F','G','H','I','J','K','L'];
@@ -1287,7 +1290,7 @@ function acakSoal(list) {
     const kunciAsli = String(s.kunci || '').trim().toUpperCase();
 
     // acak urutan pilihan
-    s.pilihan = shuffle(s.pilihan);
+    if (acakPilihan) s.pilihan = shuffle(s.pilihan);
 
     // assign ulang huruf secara berurutan A,B,C,D... sesuai posisi baru,
     // dan update kunci mengikuti opsi yang tadinya benar
@@ -1302,6 +1305,9 @@ function acakSoal(list) {
     s._noAsli = s.no || (originalIndex + 1);
     return s;
   });
+
+  // urutan soal berurutan sesuai sheet jika pengaturan acak soal dimatikan
+  if (!acakUrutanSoal) return list;
 
   const jml   = s => Array.isArray(s.pilihan) ? s.pilihan.length : 0;
   const soal5 = shuffle(list.filter(s => jml(s) === 5));
@@ -1633,7 +1639,7 @@ function tampilModalHasil(pending) {
         '<div class="hasil-score-num">' + pending.nilai + '</div>' +
         '<div class="hasil-score-sub">' + pending.benar + ' benar dari ' + pending.total + ' soal</div>' +
         '<span class="hasil-sync-note pending" id="sync-status-chip">⏳ Menyimpan ke server...</span>' +
-        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF, cek nilai, atau tekan “Selesai”.</div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF dan tekan “Selesai”.</div>' +
       '</div>',
     buttons: [],   // tombol Selesai sengaja disembunyikan sampai data benar-benar terkirim
   });
@@ -1682,18 +1688,13 @@ async function kirimHasilSampaiBerhasil(pending) {
 
 /* ═══════════════ DOWNLOAD HASIL UJIAN (PDF) ═══════════════
    Setelah data terkirim: tombol Download PDF → setelah terunduh muncul tombol Selesai. */
-const CEK_NILAI_URL = 'https://castp6980-eng.github.io/cek_nilai/';
-
-/* Tombol: [⬇ Download] [Selesai] berdampingan, lalu [🔍 Cek Nilai] di bawahnya.
-   Setelah file terunduh, tombol cadangan (Unduh Lagi / Bagikan) ditambahkan di atas. */
-function tampilTombolDownload(pending, file) {
+function tampilTombolSelesai(file) {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
   act.style.flexWrap = 'wrap';
-
   if (file) {
     const info = document.createElement('div');
     info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;';
-    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi”' + (bisaBagikan(file) ? ' atau “Bagikan / Simpan ke…”.' : '.');
+    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi” atau “Bagikan / Simpan ke…”.';
     act.appendChild(info);
     const ulang = document.createElement('button');
     ulang.className = 'modal-btn ghost'; ulang.style.flex = '1 1 40%'; ulang.textContent = '⬇ Unduh Lagi';
@@ -1712,14 +1713,19 @@ function tampilTombolDownload(pending, file) {
       act.appendChild(bag);
     }
   }
-
-  // Download (kiri) — bersanding dengan Selesai (kanan)
   const btn = document.createElement('button');
-  btn.className = 'modal-btn primary'; btn.style.flex = '1 1 40%';
-  btn.textContent = file ? '⬇ Download Lagi' : '⬇ Download Hasil (PDF)';
+  btn.className = 'modal-btn success'; btn.style.flex = '1 1 100%'; btn.textContent = 'Selesai';
+  btn.addEventListener('click', () => location.reload());
+  act.appendChild(btn);
+}
+
+function tampilTombolDownload(pending) {
+  const act = document.getElementById('modal-actions'); act.innerHTML = '';
+  const btn = document.createElement('button');
+  btn.className = 'modal-btn primary'; btn.textContent = '⬇ Download Hasil (PDF)';
   let gagal = 0;
   btn.addEventListener('click', async () => {
-    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan...';
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan file...';
     let format = '', fileHasil = null;
     try { fileHasil = await unduhHasilPdf(pending); format = 'PDF'; }
     catch (e1) {
@@ -1732,28 +1738,20 @@ function tampilTombolDownload(pending, file) {
             format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
       const chip = document.getElementById('sync-status-chip');
       if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
-      tampilTombolDownload(pending, fileHasil);
+      tampilTombolSelesai(fileHasil);
       return;
     }
     gagal++;
     toast('error', 'Gagal Mengunduh', gagal >= 2 ? 'Data ujian sudah tersimpan di server. Anda boleh menekan Selesai.' : 'Coba tekan tombol sekali lagi.');
     btn.disabled = false; btn.textContent = '⬇ Coba Download Lagi';
+    if (gagal >= 2 && !act.querySelector('.modal-btn.ghost')) {
+      const skip = document.createElement('button');
+      skip.className = 'modal-btn ghost'; skip.textContent = 'Selesai';
+      skip.addEventListener('click', () => location.reload());
+      act.appendChild(skip);
+    }
   });
   act.appendChild(btn);
-
-  const selesai = document.createElement('button');
-  selesai.className = 'modal-btn success'; selesai.style.flex = '1 1 40%'; selesai.textContent = 'Selesai';
-  selesai.addEventListener('click', () => location.reload());
-  act.appendChild(selesai);
-
-  // Cek Nilai dari server (halaman terpisah, dibuka di tab baru)
-  const cek = document.createElement('button');
-  cek.className = 'modal-btn ghost'; cek.style.flex = '1 1 100%'; cek.textContent = '🔍 Cek Nilai dari Server';
-  cek.addEventListener('click', () => {
-    const w = window.open(CEK_NILAI_URL, '_blank', 'noopener');
-    if (!w) location.href = CEK_NILAI_URL;
-  });
-  act.appendChild(cek);
 }
 
 function _escHtml(t) {

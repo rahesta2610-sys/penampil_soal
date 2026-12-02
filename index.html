@@ -1639,7 +1639,7 @@ function tampilModalHasil(pending) {
         '<div class="hasil-score-num">' + pending.nilai + '</div>' +
         '<div class="hasil-score-sub">' + pending.benar + ' benar dari ' + pending.total + ' soal</div>' +
         '<span class="hasil-sync-note pending" id="sync-status-chip">⏳ Menyimpan ke server...</span>' +
-        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF dan tekan “Selesai”.</div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:10px;">Jangan tutup halaman ini sampai data tersimpan, lalu unduh PDF, cek nilai, atau tekan “Selesai”.</div>' +
       '</div>',
     buttons: [],   // tombol Selesai sengaja disembunyikan sampai data benar-benar terkirim
   });
@@ -1688,44 +1688,46 @@ async function kirimHasilSampaiBerhasil(pending) {
 
 /* ═══════════════ DOWNLOAD HASIL UJIAN (PDF) ═══════════════
    Setelah data terkirim: tombol Download PDF → setelah terunduh muncul tombol Selesai. */
-function tampilTombolSelesai(file) {
-  const act = document.getElementById('modal-actions'); act.innerHTML = '';
-  act.style.flexWrap = 'wrap';
-  if (file) {
-    const info = document.createElement('div');
-    info.style.cssText = 'flex:1 1 100%;font-size:11px;color:var(--muted);text-align:center;margin-bottom:2px;';
-    info.textContent = 'Belum ada file di perangkat? Gunakan “Unduh Lagi” atau “Bagikan / Simpan ke…”.';
-    act.appendChild(info);
-    const ulang = document.createElement('button');
-    ulang.className = 'modal-btn ghost'; ulang.style.flex = '1 1 40%'; ulang.textContent = '⬇ Unduh Lagi';
-    ulang.addEventListener('click', async () => {
-      try { await simpanBlob(file.blob, file.nama); toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.'); }
-      catch (_) { toast('error', 'Gagal', 'Coba gunakan tombol Bagikan.'); }
+const URL_CEK_NILAI = 'https://castp6980-eng.github.io/cek_nilai/';
+
+/* Setelah file terunduh: tombol Download berubah jadi "Unduh Lagi" + opsi Bagikan */
+function tampilOpsiFile(file, btnDl) {
+  if (!file) return;
+  btnDl.textContent = '⬇ Unduh Lagi';
+  btnDl.onclick = async () => {
+    try { await simpanBlob(file.blob, file.nama); toast('success', 'Mengunduh', 'Permintaan unduh dikirim ulang.'); }
+    catch (_) { toast('error', 'Gagal', 'Coba gunakan tombol Bagikan.'); }
+  };
+  const act = document.getElementById('modal-actions');
+  if (bisaBagikan(file) && !document.getElementById('btn-bagikan')) {
+    const bag = document.createElement('button');
+    bag.id = 'btn-bagikan'; bag.className = 'modal-btn ghost'; bag.style.flex = '1 1 100%'; bag.textContent = '📤 Bagikan / Simpan ke…';
+    bag.addEventListener('click', async () => {
+      try { await bagikanFile(file); }
+      catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal Membagikan', 'Gunakan tombol Unduh Lagi.'); }
     });
-    act.appendChild(ulang);
-    if (bisaBagikan(file)) {
-      const bag = document.createElement('button');
-      bag.className = 'modal-btn ghost'; bag.style.flex = '1 1 40%'; bag.textContent = '📤 Bagikan / Simpan ke…';
-      bag.addEventListener('click', async () => {
-        try { await bagikanFile(file); }
-        catch (e) { if (!e || e.name !== 'AbortError') toast('error', 'Gagal Membagikan', 'Gunakan tombol Unduh Lagi.'); }
-      });
-      act.appendChild(bag);
-    }
+    act.appendChild(bag);
   }
-  const btn = document.createElement('button');
-  btn.className = 'modal-btn success'; btn.style.flex = '1 1 100%'; btn.textContent = 'Selesai';
-  btn.addEventListener('click', () => location.reload());
-  act.appendChild(btn);
 }
 
 function tampilTombolDownload(pending) {
   const act = document.getElementById('modal-actions'); act.innerHTML = '';
+  act.style.flexWrap = 'wrap';
+
   const btn = document.createElement('button');
-  btn.className = 'modal-btn primary'; btn.textContent = '⬇ Download Hasil (PDF)';
+  btn.className = 'modal-btn primary'; btn.style.flex = '1 1 40%'; btn.textContent = '⬇ Download PDF';
+
+  const selesai = document.createElement('button');
+  selesai.className = 'modal-btn success'; selesai.style.flex = '1 1 40%'; selesai.textContent = 'Selesai';
+  selesai.addEventListener('click', () => location.reload());
+
+  const cek = document.createElement('button');
+  cek.className = 'modal-btn ghost'; cek.style.flex = '1 1 100%'; cek.textContent = '🔎 Cek Nilai dari Server';
+  cek.addEventListener('click', () => window.open(URL_CEK_NILAI, '_blank', 'noopener'));
+
   let gagal = 0;
   btn.addEventListener('click', async () => {
-    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan file...';
+    btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menyiapkan...';
     let format = '', fileHasil = null;
     try { fileHasil = await unduhHasilPdf(pending); format = 'PDF'; }
     catch (e1) {
@@ -1733,25 +1735,23 @@ function tampilTombolDownload(pending) {
       try { fileHasil = await unduhHasilHtml(pending); format = 'HTML'; }
       catch (e2) { console.error('HTML gagal:', e2); }
     }
+    btn.disabled = false;
     if (format) {
       toast('success', format === 'PDF' ? 'PDF Terunduh' : 'File Hasil Terunduh',
             format === 'PDF' ? 'Hasil ujian tersimpan di perangkat Anda.' : 'PDF tidak bisa dibuat, hasil disimpan sebagai file HTML (buka dengan browser).');
       const chip = document.getElementById('sync-status-chip');
       if (chip) { chip.className = 'hasil-sync-note done'; chip.textContent = '✓ Tersimpan ke server · file ' + format + ' terunduh'; }
-      tampilTombolSelesai(fileHasil);
+      tampilOpsiFile(fileHasil, btn);
       return;
     }
     gagal++;
     toast('error', 'Gagal Mengunduh', gagal >= 2 ? 'Data ujian sudah tersimpan di server. Anda boleh menekan Selesai.' : 'Coba tekan tombol sekali lagi.');
-    btn.disabled = false; btn.textContent = '⬇ Coba Download Lagi';
-    if (gagal >= 2 && !act.querySelector('.modal-btn.ghost')) {
-      const skip = document.createElement('button');
-      skip.className = 'modal-btn ghost'; skip.textContent = 'Selesai';
-      skip.addEventListener('click', () => location.reload());
-      act.appendChild(skip);
-    }
+    btn.textContent = '⬇ Coba Download Lagi';
   });
+
   act.appendChild(btn);
+  act.appendChild(selesai);
+  act.appendChild(cek);
 }
 
 function _escHtml(t) {

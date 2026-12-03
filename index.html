@@ -237,7 +237,8 @@ sub { bottom: -0.25em; color: inherit; }
 .manual-field label { display: block; font-size: 10px; font-weight: 800; color: #78350f; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .05em; }
 .manual-field input { width: 100%; padding: 10px 13px; border: 1.5px solid #fbbf24; border-radius: var(--radius-xs); font-size: 14px; font-family: var(--font); color: var(--text); background: #fff; outline: none; transition: border-color .2s; }
 .manual-field input:focus { border-color: var(--warn); box-shadow: 0 0 0 3px rgba(217,119,6,.12); }
-.mapel-info-box { margin-top: 8px; background: var(--accent-soft); border: 1.5px solid var(--accent-mid); border-radius: var(--radius-sm); padding: 12px 16px; display: none; animation: fadeSlideIn .3s ease; }
+.mapel-info-box { margin-top: 8px; background: var(--accent-soft); border: 1.5px solid var(--accent-mid); border-radius: var(--radius-sm); padding: 12px 16px; display: block; visibility: hidden; opacity: 0; transition: opacity .2s ease; }
+.mapel-info-box.show { visibility: visible; opacity: 1; }
 .mapel-info-box .mi-label { font-size: 10px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
 .mapel-info-box .mi-val   { font-size: 15px; font-weight: 800; color: var(--navy); }
 .mapel-info-box .mi-hint  { font-size: 12px; color: var(--muted); margin-top: 3px; }
@@ -803,10 +804,10 @@ body::before {
    data/spreadsheet soal yang sama) di bawah ini. Baris yang masih
    berisi 'GANTI_...' akan diabaikan otomatis. */
 const GAS_URL_SOAL_LIST = [
-  'https://script.google.com/macros/s/AKfycbxs_657Gchqar2tNt98-ZuzXrn4CDQC5RFNcht6DhchW986T0gJ39VsHV6fKz6slVXigw/exec',
-  'https://script.google.com/macros/s/AKfycbxcEyD5OJOVaVUiKS-eJWS5poMWq5A7vUfci9QQPoE0cwjUUzlcMWHO1Y4yTJMsuxlJmA/exec', // server 2
-  'https://script.google.com/macros/s/AKfycbwxw0nOeUIp_oCw4dRC0VfmFs0eASV5RgYtTp6CAEka9gr7NrRj2DwRR-nckByeXgrN/exec',  // server 3
-  'https://script.google.com/macros/s/AKfycbzKTJSd9C4E4VpYD4Z38MHcIgpL_9c7h2sBdFzUAdu1OoYYfaZfUog0w1UwMCxz16E4/exec',   // server 4
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 2
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',  // server 3
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',   // server 4
 ].filter(u => /^https:\/\//.test(u));
 const GAS_URL_SOAL = GAS_URL_SOAL_LIST[0]; // tetap ada untuk kompatibilitas
 const GAS_URL_JAWABAN = 'https://script.google.com/macros/s/AKfycbyktcRU3b8pCVaE-YHTGrys6asPGTiNOX4PrWJlU-x1beJ7YgubssKAGkzW_yCm5-UsCw/exec';
@@ -934,12 +935,19 @@ function sessionKey(no, kode) { return 'session_' + no + '_' + kode; }
 function saveSession() {
   if (!siswaAktif || soalList.length === 0) return;
   cacheSet(sessionKey(siswaAktif['no peserta'] || '', kodeMapelAktif), {
-    jawaban, currentIdx, soalList, siswaAktif,
+    jawaban, currentIdx, soalList: soalListUntukSesi(), siswaAktif,
+    acakPilihan: acakPilihanAktif,
     kodeMapel: kodeMapelAktif, mataPelajaran: mataPelajaranAktif,
     passwordSelesai: passwordSelesaiAktif, jadwal: jadwalAktif,
     savedAt: new Date().toLocaleTimeString('id-ID'),
   }, CACHE_TTL.session);
   showAutosaveBadge();
+}
+/* Cache hanya untuk soal yang SUDAH DIJAWAB (isi lengkap + urutan pilihan yang dilihat siswa).
+   Soal yang belum dijawab hanya disimpan kerangkanya, supaya saat dibuka lagi diambil terbaru dari server.
+   Sesi format lama (tanpa idSoal) tetap disimpan utuh. */
+function soalListUntukSesi() {
+  return soalList.map((s, i) => (jawaban[i] !== undefined || !s.idSoal) ? s : { idSoal: s.idSoal, _noAsli: s._noAsli });
 }
 function loadSession(no, kode) { return cacheGet(sessionKey(no, kode)); }
 function clearSession() { if (!siswaAktif) return; cacheRemove(sessionKey(siswaAktif['no peserta'] || '', kodeMapelAktif)); }
@@ -965,6 +973,11 @@ let infoMapelData = null, soalList = [], jawaban = {}, currentIdx = 0;
 let submitCardShown = false, timerInterval = null, readingDone = false;
 let timerSisaDetik = 15, timerCekPeserta = null;
 let kodeMapelAktif = '', mataPelajaranAktif = '', passwordSelesaiAktif = '';
+/* Ambil soal satu per satu: token render (cegah balapan saat pindah soal cepat),
+   hasil prefetch soal berikutnya (berumur pendek), dan setting acak pilihan dari server */
+let renderToken = 0, prefetchMap = {}, acakPilihanAktif = true;
+const prefetching = new Set();
+const PREFETCH_MAKS_UMUR = 20000;   // ms — prefetch lebih tua dari ini dibuang & diambil ulang
 
 /* ═══════════════ GAS FETCH ═══════════════ */
 /* Deteksi respon yang menandakan Apps Script penuh / kena limit kuota */
@@ -1075,7 +1088,13 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('palette-handle-close').addEventListener('click', closePalette);
   document.getElementById('palette-overlay').addEventListener('click', closePaletteOnOverlay);
   const kodeMapelEl = document.getElementById('kode-mapel');
-  kodeMapelEl.addEventListener('input', () => { kodeMapelEl.value = kodeMapelEl.value.toUpperCase(); });
+  kodeMapelEl.addEventListener('input', () => {
+    const v = kodeMapelEl.value, up = v.toUpperCase();
+    if (v === up) return;                                   // sudah huruf besar → jangan disentuh (kursor tetap)
+    const a = kodeMapelEl.selectionStart, b = kodeMapelEl.selectionEnd;
+    kodeMapelEl.value = up;
+    try { kodeMapelEl.setSelectionRange(a, b); } catch (_) {}
+  });
   kodeMapelEl.addEventListener('blur', cekKodeMapel);
   document.getElementById('no-peserta').addEventListener('input', onNoPesertaInput);
   document.getElementById('pass-mulai').addEventListener('keydown', e => { if (e.key === 'Enter') mulaiUjian(); });
@@ -1168,25 +1187,33 @@ function onNoPesertaInput() {
 }
 
 /* ═══════════════ CEK KODE MAPEL ═══════════════ */
+let _tokenCekMapel = 0, _kodeTerakhirDicek = '';
 async function cekKodeMapel() {
   const kode = document.getElementById('kode-mapel').value.trim();
   const infoEl = document.getElementById('info-mapel'), boxEl = document.getElementById('mapel-info-box');
-  infoEl.className = 'info-row'; infoEl.innerHTML = ''; boxEl.style.display = 'none'; infoMapelData = null;
+  if (kode && kode === _kodeTerakhirDicek && infoMapelData) return;   // kode sama & sudah valid → tidak perlu cek ulang / ubah tampilan
+  const token = ++_tokenCekMapel;
+  _kodeTerakhirDicek = kode;
+  infoEl.className = 'info-row'; infoEl.innerHTML = ''; boxEl.classList.remove('show'); infoMapelData = null;
   if (!kode) return;
   const cachedMapel = cacheGet('mapel_' + kode);
   if (cachedMapel && cachedMapel.success) {
     infoMapelData = cachedMapel;
     infoEl.className = 'info-row ok'; infoEl.innerHTML = '✓ Kode ditemukan <span style="font-size:10px;color:var(--muted);font-weight:500">(cache)</span>';
-    document.getElementById('mi-nama').textContent = cachedMapel.mataPelajaran || '—'; boxEl.style.display = 'block'; return;
+    document.getElementById('mi-nama').textContent = cachedMapel.mataPelajaran || '—'; boxEl.classList.add('show'); return;
   }
   infoEl.className = 'info-row load'; infoEl.innerHTML = '⏳ Memeriksa kode mata pelajaran...';
   try {
     const res = await gasGet('getInfoMapel', { kode });
+    if (token !== _tokenCekMapel) return;                              // sudah ada pengecekan yang lebih baru
     if (res.success) {
       infoMapelData = res; infoEl.className = 'info-row ok'; infoEl.innerHTML = '✓ Kode ditemukan';
-      document.getElementById('mi-nama').textContent = res.mataPelajaran || '—'; boxEl.style.display = 'block'; cacheSet('mapel_' + kode, res, CACHE_TTL.mapel);
-    } else { infoEl.className = 'info-row err'; infoEl.innerHTML = '✕ ' + (res.message || 'Kode tidak ditemukan'); }
-  } catch (_) { infoEl.className = 'info-row err'; infoEl.innerHTML = '✕ Gagal mengecek — periksa koneksi'; }
+      document.getElementById('mi-nama').textContent = res.mataPelajaran || '—'; boxEl.classList.add('show'); cacheSet('mapel_' + kode, res, CACHE_TTL.mapel);
+    } else { _kodeTerakhirDicek = ''; infoEl.className = 'info-row err'; infoEl.innerHTML = '✕ ' + (res.message || 'Kode tidak ditemukan'); }
+  } catch (_) {
+    if (token !== _tokenCekMapel) return;
+    _kodeTerakhirDicek = ''; infoEl.className = 'info-row err'; infoEl.innerHTML = '✕ Gagal mengecek — periksa koneksi';
+  }
 }
 
 /* ═══════════════ MULAI UJIAN ═══════════════ */
@@ -1227,6 +1254,7 @@ async function mulaiUjian() {
 /* ═══════════════ RESTORE SESI ═══════════════ */
 function restoreSession(sesi) {
   soalList = sesi.soalList; jawaban = sesi.jawaban || {};
+  acakPilihanAktif = sesi.acakPilihan !== false; prefetchMap = {}; prefetching.clear();
   currentIdx = Math.min(sesi.currentIdx || 0, soalList.length - 1);
   siswaAktif = sesi.siswaAktif || siswaAktif; submitCardShown = false;
   kodeMapelAktif = sesi.kodeMapel || ''; mataPelajaranAktif = sesi.mataPelajaran || sesi.kodeMapel || '';
@@ -1237,7 +1265,7 @@ function restoreSession(sesi) {
   document.getElementById('txt-mapel-badge').textContent = mataPelajaranAktif;
   const sc = document.getElementById('submit-card'); sc.classList.remove('show', 'animate-in');
   document.getElementById('pass-selesai').value = '';
-  showSessionChip(true); renderPalette(); showPage('hal-soal'); renderQuestion(currentIdx);
+  showSessionChip(true); renderPalette(); showPage('hal-soal'); renderQuestion(currentIdx); mulaiPemeriksaVersi();
   window.scrollTo(0, 0);
   toast('success', '▶ Sesi Dilanjutkan', Object.keys(jawaban).length + ' jawaban berhasil dipulihkan.');
 }
@@ -1247,9 +1275,9 @@ async function prosesLogin(kode, password) {
   const btn = document.getElementById('btn-mulai');
   btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Memuat soal...';
   try {
-    const res = await gasGet('getSoal', { kode, password });
+    const res = await muatDaftarSoal(kode, password);
     if (!res.success) { toast('error', 'Gagal', res.message || 'Tidak dapat memuat soal.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; return; }
-    soalList = acakSoal(res.soalList || [], { soal: res.acakSoal !== false, pilihan: res.acakPilihan !== false }); jawaban = {}; currentIdx = 0; submitCardShown = false;
+    soalList = res.soalList || []; acakPilihanAktif = res.acakPilihan !== false; prefetchMap = {}; prefetching.clear(); jawaban = {}; currentIdx = 0; submitCardShown = false;
     if (soalList.length === 0) { toast('warn', 'Soal Kosong', 'Tidak ada soal untuk mata pelajaran ini.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; return; }
     kodeMapelAktif = kode; mataPelajaranAktif = res.mataPelajaran || kode;
     passwordSelesaiAktif = res.passwordSelesai || '';
@@ -1259,9 +1287,168 @@ async function prosesLogin(kode, password) {
     document.getElementById('txt-mapel-badge').textContent = mataPelajaranAktif;
     const sc = document.getElementById('submit-card'); sc.classList.remove('show', 'animate-in');
     document.getElementById('pass-selesai').value = '';
-    showSessionChip(false); renderPalette(); showPage('hal-soal'); renderQuestion(0);
+    showSessionChip(false); renderPalette(); showPage('hal-soal'); renderQuestion(0); mulaiPemeriksaVersi();
     window.scrollTo(0, 0); toast('success', 'Ujian Dimulai!', soalList.length + ' soal siap dikerjakan.');
   } catch (_) { toast('error', 'Gagal Memuat Soal', 'Terjadi kesalahan koneksi.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; }
+}
+
+/* ═══════════════════════════════════════════════════
+   AMBIL SOAL SATU PER SATU
+   • Login   : hanya mengambil DAFTAR soal (idSoal + jumlah pilihan), tanpa isi.
+   • Buka soal: isi soal diambil langsung dari server → perubahan di sheet langsung terbawa.
+   • Soal yang SUDAH DIJAWAB dipakai dari cache (tampilan & urutan pilihan tidak berubah).
+   • Gambar tetap dimuat malas (lazy) per soal lewat loadImagesOnCard().
+   ═══════════════════════════════════════════════════ */
+async function muatDaftarSoal(kode, password) {
+  const res = await gasGet('getDaftarSoal', { kode, password });
+  if (res && res.success) {
+    const kerangka = (res.daftar || []).map(d => ({ idSoal: d.idSoal, _noAsli: d.no, jmlPilihan: d.jmlPilihan }));
+    return Object.assign({}, res, { soalList: acakUrutanSoal(kerangka, res.acakSoal !== false) });
+  }
+  /* Server belum diperbarui → pakai cara lama (ambil semua soal sekaligus) */
+  if (res && /action tidak dikenal/i.test(String(res.message || ''))) {
+    const lama = await gasGet('getSoal', { kode, password });
+    if (lama && lama.success) {
+      return Object.assign({}, lama, { soalList: acakSoal(lama.soalList || [], { soal: lama.acakSoal !== false, pilihan: lama.acakPilihan !== false }) });
+    }
+    return lama;
+  }
+  return res;
+}
+
+function acakArr(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+  return a;
+}
+
+/* Urutan soal: dikelompokkan 5 → 4 → 2 → lain pilihan, tiap kelompok diacak (sama seperti sebelumnya) */
+function acakUrutanSoal(list, acak) {
+  if (!list.length || !acak) return list;
+  const jml = s => s.jmlPilihan || 0;
+  return [].concat(
+    acakArr(list.filter(s => jml(s) === 5)),
+    acakArr(list.filter(s => jml(s) === 4)),
+    acakArr(list.filter(s => jml(s) === 2)),
+    acakArr(list.filter(s => { const n = jml(s); return n !== 5 && n !== 4 && n !== 2; }))
+  );
+}
+
+/* Acak pilihan SATU soal; huruf ditata ulang A,B,C… dan kunci ikut pindah ke huruf barunya */
+function acakPilihanSatu(s, acak) {
+  const abjad = ['A','B','C','D','E','F','G','H','I','J','K','L'];
+  if (!Array.isArray(s.pilihan)) s.pilihan = [];
+  const kunciAsli = String(s.kunci || '').trim().toUpperCase();
+  if (s.kunciAsli === undefined) s.kunciAsli = kunciAsli;      // huruf kunci menurut sheet server
+  if (acak) s.pilihan = acakArr(s.pilihan);
+  s.pilihan = s.pilihan.map((opt, i) => {
+    if (String(opt.huruf || '').trim().toUpperCase() === kunciAsli) s.kunci = abjad[i];
+    const hurufAsli = opt.hurufAsli || String(opt.huruf || '').trim().toUpperCase();   // huruf asli di sheet
+    return Object.assign({}, opt, { huruf: abjad[i], hurufAsli });
+  });
+  return s;
+}
+
+async function ambilSoalDariServer(idx) {
+  const s = soalList[idx];
+  const pf = prefetchMap[idx];
+  delete prefetchMap[idx];
+  if (pf && Date.now() - pf.ts < PREFETCH_MAKS_UMUR) return pf.res;
+  const res = await gasGet('getSoalSatu', { kode: kodeMapelAktif, password: passwordMulaiAktif, id: s.idSoal });
+  if (!res || !res.success) throw new Error((res && res.message) || 'Soal tidak dapat dimuat.');
+  return res;
+}
+
+async function ambilSoal(idx) {
+  const s = soalList[idx];
+  if (!s.idSoal) return s;                                    // sesi / server lama: soal sudah lengkap
+  if (jawaban[idx] !== undefined && s._loaded) return s;      // sudah dijawab → pakai cache
+  const res = await ambilSoalDariServer(idx);                 // belum dijawab → selalu terbaru
+  if (res.acakPilihan !== undefined) acakPilihanAktif = res.acakPilihan !== false;
+  const baru = acakPilihanSatu(res.soal, acakPilihanAktif);
+  soalList[idx] = Object.assign({}, baru, { idSoal: s.idSoal, _noAsli: s._noAsli, _loaded: true, _versi: res.soal.versi || '' });
+  return soalList[idx];
+}
+
+/* Ambil soal berikutnya di latar belakang agar perpindahan terasa cepat (hanya yang belum dijawab) */
+function prefetchSoal(idx) {
+  const s = soalList[idx];
+  if (!s || !s.idSoal || jawaban[idx] !== undefined || prefetching.has(idx) || prefetchMap[idx]) return;
+  prefetching.add(idx);
+  gasGet('getSoalSatu', { kode: kodeMapelAktif, password: passwordMulaiAktif, id: s.idSoal })
+    .then(res => { if (res && res.success) prefetchMap[idx] = { ts: Date.now(), res }; })
+    .catch(() => {})
+    .then(() => prefetching.delete(idx));
+}
+
+/* ═══════════════════════════════════════════════════
+   PEMERIKSA PEMBARUAN SOAL
+   Soal yang sudah dijawab tampil dari cache. Tiap 30 detik (dan saat tab aktif lagi,
+   dan sebelum kirim jawaban) versi soal-soal itu dicocokkan dengan server dalam SATU permintaan.
+   Bila pengawas mengubah isi / pilihan / kunci, jawaban soal tsb dihapus dan siswa menjawab ulang.
+   ═══════════════════════════════════════════════════ */
+const INTERVAL_CEK_VERSI = 30000;
+let _timerCekVersi = null, _cekVersiJalan = false;
+
+function mulaiPemeriksaVersi() {
+  stopPemeriksaVersi();
+  _timerCekVersi = setInterval(() => { if (!document.hidden && navigator.onLine) periksaPembaruanSoal(); }, INTERVAL_CEK_VERSI);
+}
+function stopPemeriksaVersi() { if (_timerCekVersi) { clearInterval(_timerCekVersi); _timerCekVersi = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && _timerCekVersi) periksaPembaruanSoal(); });
+
+/* Mengembalikan jumlah soal yang ternyata sudah diperbarui (0 bila tidak ada / gagal cek) */
+async function periksaPembaruanSoal() {
+  if (_cekVersiJalan || !kodeMapelAktif || !soalList.length) return 0;
+  const ids = [];
+  soalList.forEach((s, i) => { if (s.idSoal && s._loaded && jawaban[i] !== undefined) ids.push(s.idSoal); });
+  if (!ids.length) return 0;
+  _cekVersiJalan = true;
+  try {
+    const res = await gasGet('cekVersiSoal', { kode: kodeMapelAktif, password: passwordMulaiAktif, ids: ids.join(',') });
+    if (!res || !res.success || !res.versi) return 0;
+    const berubah = [];
+    soalList.forEach((s, i) => {
+      if (!s.idSoal || !s._loaded || jawaban[i] === undefined) return;
+      const v = res.versi[String(s.idSoal).toUpperCase()];
+      if (!v) return;                                  // soal tidak ditemukan di server → biarkan
+      if (!s._versi) { s._versi = v; return; }         // sesi lama tanpa versi → jadikan acuan
+      if (v !== s._versi) berubah.push(i);
+    });
+    if (berubah.length) tandaiSoalDiperbarui(berubah);
+    return berubah.length;
+  } catch (_) { return 0; }
+  finally { _cekVersiJalan = false; }
+}
+
+function tandaiSoalDiperbarui(daftarIdx) {
+  daftarIdx.forEach(i => {
+    const s = soalList[i];
+    delete jawaban[i]; delete prefetchMap[i];
+    soalList[i] = { idSoal: s.idSoal, _noAsli: s._noAsli };   // kembali ke kerangka → diambil ulang
+  });
+  updatePalette(); saveSession();
+  if (daftarIdx.indexOf(currentIdx) >= 0) renderQuestion(currentIdx);   // soal yang sedang dibuka langsung dimuat ulang
+  const nomor = daftarIdx.map(i => i + 1).join(', ');
+  showModal({
+    icon: '🛠️', iconBg: '#fef3c7', title: 'Soal Diperbarui',
+    sub: 'Pengawas memperbaiki <strong>soal nomor ' + nomor + '</strong>.<br>Jawabanmu untuk soal tersebut dihapus — silakan jawab ulang sesuai soal yang baru.',
+    buttons: [{ label: 'Mengerti', cls: 'primary' }],
+  });
+}
+
+/* Saat kirim: soal yang belum pernah dibuka perlu kunci-nya untuk rincian hasil (dibatasi 5 permintaan sekaligus) */
+async function lengkapiKunciSoalBelumDimuat() {
+  const perlu = [];
+  soalList.forEach((s, i) => { if (s.idSoal && !s._loaded) perlu.push(i); });
+  for (let k = 0; k < perlu.length; k += 5) {
+    await Promise.all(perlu.slice(k, k + 5).map(async i => {
+      try {
+        const res = await gasGet('getSoalSatu', { kode: kodeMapelAktif, password: passwordMulaiAktif, id: soalList[i].idSoal });
+        if (res && res.success && res.soal) soalList[i].kunci = soalList[i].kunciAsli = String(res.soal.kunci || '').trim().toUpperCase();
+      } catch (_) {}
+    }));
+  }
 }
 
 /* ═══════════════════════════════════════════════════
@@ -1288,6 +1475,7 @@ function acakSoal(list, opt) {
 
     // simpan huruf kunci asli SEBELUM diacak
     const kunciAsli = String(s.kunci || '').trim().toUpperCase();
+    if (s.kunciAsli === undefined) s.kunciAsli = kunciAsli;
 
     // acak urutan pilihan
     if (acakPilihan) s.pilihan = shuffle(s.pilihan);
@@ -1299,7 +1487,7 @@ function acakSoal(list, opt) {
       if (hurufAsliOpt === kunciAsli) {
         s.kunci = abjad[i]; // kunci ikut pindah ke huruf baru
       }
-      return { ...opt, huruf: abjad[i] };
+      return { ...opt, huruf: abjad[i], hurufAsli: opt.hurufAsli || hurufAsliOpt };
     });
 
     s._noAsli = s.no || (originalIndex + 1);
@@ -1393,8 +1581,43 @@ function rawToHtml(s) {
   }
   return out + rawToHtmlPlain(s.slice(last));
 }
-function renderQuestion(idx) {
+function setTimerMenunggu(icon, label) {
+  const bar = document.getElementById('timer-bar'), fill = document.getElementById('timer-bar-fill');
+  const cnt = document.getElementById('timer-countdown'), lbl = document.getElementById('timer-label'), ic = document.getElementById('timer-icon');
+  bar.className = 'timer-bar reading'; lbl.textContent = label; lbl.className = 'timer-label reading-mode';
+  ic.textContent = icon; cnt.textContent = '…'; cnt.className = 'timer-countdown'; fill.style.width = '0%';
+}
+function tampilLoadingSoal(idx) {
+  document.getElementById('q-card').innerHTML =
+    '<div class="q-number-tag">Soal ' + (idx + 1) + ' dari ' + soalList.length + '</div>' +
+    '<div style="display:flex;align-items:center;gap:10px;padding:26px 0;color:var(--muted);font-weight:600">' +
+      '<div style="width:18px;height:18px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite"></div>' +
+      'Memuat soal terbaru dari server…</div>';
+  renderNav(); updatePalette(); setTimerMenunggu('⏳', 'Memuat soal…');
+}
+function tampilGagalSoal(idx, pesan) {
+  document.getElementById('q-card').innerHTML =
+    '<div class="q-number-tag">Soal ' + (idx + 1) + ' dari ' + soalList.length + '</div>' +
+    '<div style="padding:18px 0;color:var(--danger);font-size:13px;font-weight:600;line-height:1.6">⚠ ' + _escHtml(pesan || 'Soal tidak dapat dimuat.') + '</div>' +
+    '<button type="button" class="btn-nav next" onclick="renderQuestion(' + idx + ')">🔄 Coba Lagi</button>';
+  renderNav(); updatePalette(); setTimerMenunggu('⚠️', 'Soal belum termuat');
+}
+
+/* Tampilkan soal ke-idx. Soal belum dijawab diambil terbaru dari server; soal sudah dijawab dari cache. */
+async function renderQuestion(idx) {
   currentIdx = idx;
+  const token = ++renderToken;
+  clearInterval(timerInterval); readingDone = false;
+  const s0 = soalList[idx];
+  if (s0.idSoal && !(jawaban[idx] !== undefined && s0._loaded)) tampilLoadingSoal(idx);
+  try { await ambilSoal(idx); }
+  catch (err) { if (token !== renderToken) return; tampilGagalSoal(idx, err && err.message); return; }
+  if (token !== renderToken) return;          // siswa sudah pindah ke soal lain saat menunggu
+  tampilSoal(idx);
+  prefetchSoal(idx + 1);
+}
+
+function tampilSoal(idx) {
   const s = soalList[idx];
   let pilihan = [];
   if (Array.isArray(s.pilihan) && s.pilihan.length > 0) { pilihan = s.pilihan.filter(opt => opt && opt.huruf); }
@@ -1568,7 +1791,11 @@ function validasiKirim() {
 
 async function prosesSelesai() {
   const btn = document.getElementById('btn-kirim');
-  btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Menghitung nilai...';
+  btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Memeriksa pembaruan soal...';
+  // Pastikan tidak ada soal terjawab yang diubah pengawas sejak dijawab; bila ada → batal kirim, siswa jawab ulang
+  if (await periksaPembaruanSoal() > 0) { btn.disabled = false; btn.innerHTML = '📤 Kirim &amp; Lihat Nilai'; return; }
+  stopPemeriksaVersi();
+  btn.innerHTML = '<div class="spinner"></div> Menghitung nilai...';
 
   const passInput     = document.getElementById('pass-selesai').value;
   const kode           = kodeMapelAktif;
@@ -1579,22 +1806,35 @@ async function prosesSelesai() {
   const kelasSiswa   = (siswaAktif && siswaAktif['kelas']) || '';
   const gasUrlTujuan = getGasUrlJawabanUntukKelas(kelasSiswa);
 
-  // 1. Hitung skor instan — kunci jawaban sudah ada di soalList[i].kunci sejak getSoal
+  // 0. Soal yang belum pernah dibuka: ambil kunci-nya dulu agar rincian hasil lengkap
+  await lengkapiKunciSoalBelumDimuat();
+
+  // 1. Hitung skor instan — kunci jawaban ada di soalList[i].kunci (dari soal yang sudah dimuat)
   let benar = 0;
+  /* Urutkan dulu menurut NOMOR ASLI soal di server (bukan urutan acak di layar),
+     baru jawabanMap & detailJawaban dibangun dari urutan itu. */
+  const urut = soalList.map((soal, i) => ({
+    soal, i, no: Number(soal._noAsli || soal.no || (i + 1))
+  })).sort((a, b) => a.no - b.no);
+
   const jawabanMap = {};
-  const detailArr = [];   // simpan sebagai objek dulu, bukan string langsung
-  soalList.forEach((soal, i) => {
-    const noAsli = String(soal._noAsli || soal.no || (i + 1));
-    const jwb    = String(jawaban[i] || '-').trim().toUpperCase();
-    const kunci  = String(soal.kunci || '').trim().toUpperCase();
-    jawabanMap[noAsli] = jwb;
-    detailArr.push({ no: noAsli, kunci: kunci, jwb: jwb });   // simpan objek
+  const detailArr = [];
+  urut.forEach(({ soal, i, no }) => {
+    const noAsli = String(no);
+    /* Kirim HURUF ASLI sesuai sheet server (bukan huruf hasil acak di layar) */
+    const jwbLayar = String(jawaban[i] || '').trim().toUpperCase();
+    let jwb = '-';
+    if (jwbLayar) {
+      const opt = (soal.pilihan || []).find(o => String(o.huruf || '').trim().toUpperCase() === jwbLayar);
+      jwb = String((opt && opt.hurufAsli) || jwbLayar).trim().toUpperCase();
+    }
+    const kunci  = String(soal.kunciAsli !== undefined ? soal.kunciAsli : (soal.kunci || '')).trim().toUpperCase();
+    jawabanMap[noAsli] = jwb;                                  // kunci angka → selalu terurut 1,2,3…
+    detailArr.push({ no: noAsli, kunci: kunci, jwb: jwb });
     if (kunci && jwb && kunci === jwb) benar++;
   });
 
-  // urutkan berdasarkan nomor asli soal (numerik) sebelum digabung
-  detailArr.sort((a, b) => Number(a.no) - Number(b.no));
-  const detailJawaban = detailArr.map(d => '{' + d.no + ',' + d.kunci + ',' + d.jwb + '}').join(',');   // hasil akhir "{1,A,A},{2,B,C},..."
+  const detailJawaban = detailArr.map(d => '{' + d.no + ',' + d.kunci + ',' + d.jwb + '}').join(',');   // "{1,A,A},{2,B,C},..."
   const total = soalList.length;
   const nilai = total > 0 ? Math.round((benar / total) * 100) : 0;
   const tidakDijawab = total - Object.keys(jawaban).length;

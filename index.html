@@ -66,6 +66,13 @@ body { font-family: var(--font); background: var(--bg); color: var(--text); min-
   padding: 4px 12px; border-radius: 99px; letter-spacing: .03em;
   animation: chipFadeIn .4s ease;
 }
+.server-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(59,130,246,0.18); border: 1px solid rgba(96,165,250,0.5);
+  color: #bfdbfe; font-size: 11px; font-weight: 700;
+  padding: 4px 12px; border-radius: 99px; letter-spacing: .03em;
+}
+.server-chip.cadangan { background: rgba(245,158,11,0.2); border-color: rgba(245,158,11,0.55); color: #fde68a; }
 @keyframes chipFadeIn { from{opacity:0;transform:scale(.9)} to{opacity:1;transform:none} }
 
 #room-loading-overlay {
@@ -720,6 +727,7 @@ body::before {
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <span id="session-saved-chip" style="display:none" class="session-restore-chip">💾 Sesi tersimpan</span>
+        <span id="server-chip" class="server-chip" style="display:none" title="Server Apps Script yang melayani soal">🖥 Server -</span>
         <span class="mapel-badge" id="txt-mapel-badge"></span>
       </div>
     </div>
@@ -797,19 +805,88 @@ body::before {
 
 <script>
 /* GANTI dengan URL Web App Apps Script Anda (Deploy → New deployment → Web app) */
-/* ═══════════════ DAFTAR APPS SCRIPT SOAL (FAILOVER) ═══════════════
-   Urutan = prioritas. Jika Apps Script pertama penuh / kena limit kuota /
-   error / timeout, sistem otomatis pindah ke URL berikutnya.
-   Tambahkan URL Web App cadangan (hasil copy script yang sama, dengan
-   data/spreadsheet soal yang sama) di bawah ini. Baris yang masih
-   berisi 'GANTI_...' akan diabaikan otomatis. */
+/* ═══════════════ DAFTAR APPS SCRIPT SOAL (1 SERVER = 1 KELAS + FAILOVER) ═══════════════
+   33 server soal: kelas 7A–7K = server 1–11, 8A–8K = server 12–22, 9A–9K = server 23–33.
+   Isi tiap baris dengan URL Web App hasil salinan skrip soal untuk kelas tersebut.
+   Baris yang masih 'GANTI_...' diabaikan otomatis (siswa dialihkan ke server
+   valid berikutnya), jadi aman dipakai walau baru sebagian URL terisi.
+   PENTING: urutan baris tidak boleh digeser / dihapus, karena dipakai
+   oleh peta KELAS_PER_SERVER_SOAL di bawah. */
 const GAS_URL_SOAL_LIST = [
-  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',
-  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 2
-  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',  // server 3
-  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec',   // server 4
-].filter(u => /^https:\/\//.test(u));
-const GAS_URL_SOAL = GAS_URL_SOAL_LIST[0]; // tetap ada untuk kompatibilitas
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 1 = kelas 7A
+  'https://script.google.com/macros/s/AKfycbwutmXDS_5Z2GsDsbEHzoTYmq6L1lf6k8bUUurgFYxGldsVs9MtU7d4ofD9nKwMQMpVwQ/exec', // server 2 = kelas 7B
+  'https://script.google.com/macros/s/AKfycbw6LS-l6nDt7jOD-kCT4b7kfK8A42d6ApeQY04MiE0rgJZLXGmrAKDwdxLHWLpwL0-uTg/exec', // server 3 = kelas 7C
+  'https://script.google.com/macros/s/AKfycbyQtdb6CaE9KvifMYSUahQctKrovQS8HomkwMom3O2KN-_T6Hcd3urXqtdSFjqtyZRS/exec', // server 4 = kelas 7D
+  'https://script.google.com/macros/s/AKfycbyn-WL7l4hs5eYijlarIQyEIaf-vp5tpKe5jDWXcXbypKFzd5rgZ8YpS854g0BlD709NQ/exec', // server 5 = kelas 7E
+  'https://script.google.com/macros/s/AKfycbz7yjkLO2XG-HXon3YIqq5wA_FnbWrM7OJz7F3H-4ZvwwATrTxKJDSnzBJZJTqpxvC-/exec', // server 6 = kelas 7F
+  'https://script.google.com/macros/s/AKfycbyRbf6mKYCnc2kq-ugeYWGBvavnqrT6jHYNwUo9JbQvgXnMm0Ef_bTMtqgfKSTrT99r/exec', // server 7 = kelas 7G
+  'https://script.google.com/macros/s/AKfycbxcnd31rPIG4P3r1UCwX4tqPX8LdQixx77jznOgRm7vSLc5b95p38Rruor3UR5P1ce3iQ/exec', // server 8 = kelas 7H
+  'https://script.google.com/macros/s/AKfycbwTsW4g-7AvL_2iJXnIY7JcnMQpKC2gkFhmk93O7sA8uh9AirIj4MKys0CIMp08Sb6A/exec', // server 9 = kelas 7I
+  'https://script.google.com/macros/s/AKfycbzw-cpYO-cTV00spG-bKZTWkjZQnwV8yBD-3QyKf3S0jEt3xz2KC65agMZ2olmm1mIK2A/exec', // server 10 = kelas 7J
+  'https://script.google.com/macros/s/AKfycbxQwdnLFuFHZ-B_mhsYm13FrZY7xuHbbYFSTNAuF0o5i9574cj-x6KrgNQX7hQ1HQDkdw/exec', // server 11 = kelas 7K
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 12 = kelas 8A
+  'https://script.google.com/macros/s/AKfycbzw-cpYO-cTV00spG-bKZTWkjZQnwV8yBD-3QyKf3S0jEt3xz2KC65agMZ2olmm1mIK2A/exec', // server 13 = kelas 8B
+  'https://script.google.com/macros/s/AKfycbxQwdnLFuFHZ-B_mhsYm13FrZY7xuHbbYFSTNAuF0o5i9574cj-x6KrgNQX7hQ1HQDkdw/exec', // server 14 = kelas 8C
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 15 = kelas 8D
+  'https://script.google.com/macros/s/AKfycbz7yjkLO2XG-HXon3YIqq5wA_FnbWrM7OJz7F3H-4ZvwwATrTxKJDSnzBJZJTqpxvC-/exec', // server 16 = kelas 8E
+  'https://script.google.com/macros/s/AKfycbyRbf6mKYCnc2kq-ugeYWGBvavnqrT6jHYNwUo9JbQvgXnMm0Ef_bTMtqgfKSTrT99r/exec', // server 17 = kelas 8F
+  'https://script.google.com/macros/s/AKfycbxcnd31rPIG4P3r1UCwX4tqPX8LdQixx77jznOgRm7vSLc5b95p38Rruor3UR5P1ce3iQ/exec', // server 18 = kelas 8G
+  'https://script.google.com/macros/s/AKfycbwTsW4g-7AvL_2iJXnIY7JcnMQpKC2gkFhmk93O7sA8uh9AirIj4MKys0CIMp08Sb6A/exec', // server 19 = kelas 8H
+  'https://script.google.com/macros/s/AKfycbzw-cpYO-cTV00spG-bKZTWkjZQnwV8yBD-3QyKf3S0jEt3xz2KC65agMZ2olmm1mIK2A/exec', // server 20 = kelas 8I
+  'https://script.google.com/macros/s/AKfycbxQwdnLFuFHZ-B_mhsYm13FrZY7xuHbbYFSTNAuF0o5i9574cj-x6KrgNQX7hQ1HQDkdw/exec', // server 21 = kelas 8J
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 22 = kelas 8K
+  'https://script.google.com/macros/s/AKfycbz7yjkLO2XG-HXon3YIqq5wA_FnbWrM7OJz7F3H-4ZvwwATrTxKJDSnzBJZJTqpxvC-/exec', // server 23 = kelas 9A
+  'https://script.google.com/macros/s/AKfycbyRbf6mKYCnc2kq-ugeYWGBvavnqrT6jHYNwUo9JbQvgXnMm0Ef_bTMtqgfKSTrT99r/exec', // server 24 = kelas 9B
+  'https://script.google.com/macros/s/AKfycbxcnd31rPIG4P3r1UCwX4tqPX8LdQixx77jznOgRm7vSLc5b95p38Rruor3UR5P1ce3iQ/exec', // server 25 = kelas 9C
+  'https://script.google.com/macros/s/AKfycbwTsW4g-7AvL_2iJXnIY7JcnMQpKC2gkFhmk93O7sA8uh9AirIj4MKys0CIMp08Sb6A/exec', // server 26 = kelas 9D
+  'https://script.google.com/macros/s/AKfycbzw-cpYO-cTV00spG-bKZTWkjZQnwV8yBD-3QyKf3S0jEt3xz2KC65agMZ2olmm1mIK2A/exec', // server 27 = kelas 9E
+  'https://script.google.com/macros/s/AKfycbxQwdnLFuFHZ-B_mhsYm13FrZY7xuHbbYFSTNAuF0o5i9574cj-x6KrgNQX7hQ1HQDkdw/exec', // server 28 = kelas 9F
+  'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec', // server 29 = kelas 9G
+  'https://script.google.com/macros/s/AKfycbz7yjkLO2XG-HXon3YIqq5wA_FnbWrM7OJz7F3H-4ZvwwATrTxKJDSnzBJZJTqpxvC-/exec', // server 30 = kelas 9H
+  'https://script.google.com/macros/s/AKfycbyRbf6mKYCnc2kq-ugeYWGBvavnqrT6jHYNwUo9JbQvgXnMm0Ef_bTMtqgfKSTrT99r/exec', // server 31 = kelas 9I
+  'https://script.google.com/macros/s/AKfycbxcnd31rPIG4P3r1UCwX4tqPX8LdQixx77jznOgRm7vSLc5b95p38Rruor3UR5P1ce3iQ/exec', // server 32 = kelas 9J
+  'https://script.google.com/macros/s/AKfycbwTsW4g-7AvL_2iJXnIY7JcnMQpKC2gkFhmk93O7sA8uh9AirIj4MKys0CIMp08Sb6A/exec'  // server 33 = kelas 9K
+];
+/* Pembagian kelas -> server soal (1 kelas per server). Ubah di sini bila perlu. */
+const KELAS_PER_SERVER_SOAL = [
+  ['7A'], // server 1
+  ['7B'], // server 2
+  ['7C'], // server 3
+  ['7D'], // server 4
+  ['7E'], // server 5
+  ['7F'], // server 6
+  ['7G'], // server 7
+  ['7H'], // server 8
+  ['7I'], // server 9
+  ['7J'], // server 10
+  ['7K'], // server 11
+  ['8A'], // server 12
+  ['8B'], // server 13
+  ['8C'], // server 14
+  ['8D'], // server 15
+  ['8E'], // server 16
+  ['8F'], // server 17
+  ['8G'], // server 18
+  ['8H'], // server 19
+  ['8I'], // server 20
+  ['8J'], // server 21
+  ['8K'], // server 22
+  ['9A'], // server 23
+  ['9B'], // server 24
+  ['9C'], // server 25
+  ['9D'], // server 26
+  ['9E'], // server 27
+  ['9F'], // server 28
+  ['9G'], // server 29
+  ['9H'], // server 30
+  ['9I'], // server 31
+  ['9J'], // server 32
+  ['9K']  // server 33
+];
+const gasUrlValid = u => /^https:\/\//.test(u);
+const GAS_URL_SOAL = GAS_URL_SOAL_LIST.find(gasUrlValid) || GAS_URL_SOAL_LIST[0]; // kompatibilitas
+const KELAS_KE_SERVER = {};
+KELAS_PER_SERVER_SOAL.forEach((daftar, i) => daftar.forEach(k => { KELAS_KE_SERVER[k] = i; }));
 const GAS_URL_JAWABAN = 'https://script.google.com/macros/s/AKfycbyktcRU3b8pCVaE-YHTGrys6asPGTiNOX4PrWJlU-x1beJ7YgubssKAGkzW_yCm5-UsCw/exec';
 
 /* ═══════════════ ROUTING JAWABAN PER KELAS ═══════════════
@@ -853,12 +930,22 @@ const GAS_URL_JAWABAN_PER_KELAS = {
   '9I': 'https://script.google.com/macros/s/AKfycbxXJEmSqvsOW4-juS5GBhoMXN6gFSm7HU2iEDN5oJSmW3Bwbss6uhaJ1xwTvlH4O2wJwg/exec',
   '10A': 'https://script.google.com/macros/s/AKfycbzE6uw2cpO3c_zA5fPt_XogU6_myQy_eE2Rss-3h3yBRLJ7kJtSkqSdCvorKlfgnLRFXg/exec',
   '9J': 'https://script.google.com/macros/s/AKfycbxkfW5RCXjPGFoRfLcDw2ydGAQqTibbNfoXUtz8kpVXRDzEO47iywujIfEC0JFhICHA/exec',
+  /* TAMBAHKAN URL jawaban kelas baru di sini (hapus tanda komentar bila sudah ada URL-nya):
+  // '7K': 'URL_JAWABAN_7K',
+  // '8K': 'URL_JAWABAN_8K',
+  // '9K': 'URL_JAWABAN_9K', */
 };
 
-/* Normalisasi teks kelas agar cocok dengan key di GAS_URL_JAWABAN_PER_KELAS.
-   Contoh: "7 A" -> "7A", "kelas 8-c" -> "8C", " 9j " -> "9J" */
+/* Normalisasi teks kelas ke bentuk baku "<angka><huruf>" agar cocok dengan peta kelas.
+   Contoh: "7a", "7 A", "7-A", "7.A", "kelas 7A", "VII A", "viii-c" -> "7A", "7A", "7A", "7A", "7A", "7A", "8C"
+   Dipakai untuk memilih server soal DAN Apps Script jawaban. */
 function normalizeKelas(kelas) {
-  return String(kelas || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let t = String(kelas || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  t = t.replace(/^KELAS/, '');
+  const m = t.match(/^(VIII|VII|IX|X|10|7|8|9)([A-Z])$/);
+  if (!m) return t;                       // format tak dikenal: kembalikan apa adanya
+  const angka = { VII: '7', VIII: '8', IX: '9', X: '10' }[m[1]] || m[1];
+  return angka + m[2];
 }
 
 /* Ambil URL Apps Script tujuan pengiriman jawaban berdasarkan kelas siswa aktif.
@@ -987,10 +1074,49 @@ function isGasQuotaError(data) {
   return /quota|too many times|service invoked|limit|exceeded|rate/.test(msg);
 }
 
-/* Index Apps Script soal yang terakhir berhasil (diingat selama tab terbuka,
-   supaya tidak selalu mencoba URL utama yang sudah penuh) */
-let gasSoalIdx = parseInt(sessionStorage.getItem('gasSoalIdx') || '0', 10) || 0;
-if (gasSoalIdx >= GAS_URL_SOAL_LIST.length) gasSoalIdx = 0;
+/* Pemilihan server soal:
+   - Kelas diketahui (setelah data peserta ditemukan) -> server sesuai KELAS_KE_SERVER.
+   - Kelas belum diketahui (cover, cek peserta, cek mapel) -> server ACAK yang
+     diingat per tab, supaya beban awal tersebar merata ke semua server.
+   - Kelas tidak ada di peta -> server acak yang sama (tetap tersebar). */
+function indeksServerSoal(kelas) {
+  const key = normalizeKelas(kelas);
+  if (key && Object.prototype.hasOwnProperty.call(KELAS_KE_SERVER, key)) return KELAS_KE_SERVER[key];
+  let r = parseInt(sessionStorage.getItem('gasSoalAcak') || '', 10);
+  if (!(r >= 0 && r < GAS_URL_SOAL_LIST.length)) {
+    r = Math.floor(Math.random() * GAS_URL_SOAL_LIST.length);
+    try { sessionStorage.setItem('gasSoalAcak', String(r)); } catch (e) {}
+  }
+  return r;
+}
+/* Login pertama (kelas belum diketahui): bagi siswa MERATA berdasarkan No Peserta/username.
+   - Nomor angka berurutan (mis. 1001, 1002, ...) -> nomor mod jumlah server = pembagian rata sempurna.
+   - Bukan angka -> hash teks (tersebar hampir merata). Hasilnya konsisten untuk peserta yang sama. */
+function indeksDariNoPeserta(no) {
+  const n = GAS_URL_SOAL_LIST.length;
+  const t = String(no || '').trim();
+  if (/^\d{1,15}$/.test(t)) return Number(t) % n;
+  let h = 5381;
+  const u = t.toUpperCase();
+  for (let i = 0; i < u.length; i++) h = ((h * 33) ^ u.charCodeAt(i)) >>> 0;
+  return h % n;
+}
+/* Jika server utama gagal lalu server cadangan berhasil, pakai cadangan selama 60 detik
+   (menghindari menunggu timeout berulang), lalu coba server utama lagi. */
+let gasSoalOverride = null; // { asal, idx, sampai }
+
+/* Server yang terakhir berhasil melayani soal (untuk ditampilkan ke siswa) */
+let gasServerAktif = null;   // indeks server (0-based) yang terakhir berhasil
+function perbaruiChipServer(utama) {
+  const el = document.getElementById('server-chip');
+  if (!el || gasServerAktif === null) return;
+  const cadangan = gasServerAktif !== utama;
+  el.style.display = 'inline-flex';
+  el.classList.toggle('cadangan', cadangan);
+  el.textContent = '🖥 Server ' + (gasServerAktif + 1) + (cadangan ? ' (cadangan)' : '');
+  el.title = 'Soal dilayani oleh Server ' + (gasServerAktif + 1) + ' dari ' + GAS_URL_SOAL_LIST.filter(gasUrlValid).length +
+             ' server aktif. Server utama kelas ini: Server ' + (utama + 1) + '.';
+}
 
 async function gasFetchOne(baseUrl, action, params) {
   const controller = new AbortController();
@@ -1002,31 +1128,78 @@ async function gasFetchOne(baseUrl, action, params) {
   } finally { clearTimeout(tid); }
 }
 
-async function gasGet(action, params = {}, baseUrl = null) {
+/* ── JITTER & BACKOFF ───────────────────────────────────────────────
+   Backoff : jeda antar percobaan makin panjang (1 → 2 → 4 detik, maks 8 detik)
+   Jitter  : ditambah jeda acak 0–1 detik agar siswa yang gagal bersamaan
+             TIDAK mencoba ulang pada detik yang sama.                       */
+const tidur = ms => new Promise(r => setTimeout(r, ms));
+function jedaBackoff(percobaanGagal) {
+  return Math.min(8000, 1000 * Math.pow(2, percobaanGagal)) + Math.random() * 1000;
+}
+/* Percobaan ke-1 & ke-2 ke server utama (gangguan sering hanya sesaat),
+   ke-3 ke server cadangan #1, ke-4 ke cadangan #2. */
+const URUTAN_PERCOBAAN_SERVER = [0, 0, 1, 2];
+/* Info ke siswa pada tombol "Masuk ke Ruang Ujian" saat sedang mencoba ulang */
+function gasRetryInfo(ke, dari) {
+  const btn = document.getElementById('btn-mulai');
+  if (btn && btn.disabled && btn.querySelector('.spinner'))
+    btn.innerHTML = '<div class="spinner"></div> Server sibuk, mencoba lagi (' + ke + '/' + dari + ')...';
+}
+
+async function gasGet(action, params = {}, baseUrl = null, opsi = {}) {
   /* Jika baseUrl diberikan eksplisit (mis. simpan jawaban per kelas), pakai apa adanya */
   if (baseUrl) return gasFetchOne(baseUrl, action, params);
 
-  /* Default: soal -> coba semua Apps Script secara berurutan (failover) */
+  /* Soal -> server sesuai kelas, lalu coba ulang (backoff+jitter) dan failover bila perlu */
   const total = GAS_URL_SOAL_LIST.length;
-  let lastErr = null;
+  const kelas = (siswaAktif && siswaAktif['kelas']) || '';
+  let utama;
+  if (action === 'getPeserta' && params && params.no) {
+    /* Login pertama: server ditentukan dari No Peserta, lalu diingat untuk request pra-ujian berikutnya */
+    utama = indeksDariNoPeserta(params.no);
+    try { sessionStorage.setItem('gasSoalAcak', String(utama)); } catch (e) {}
+  } else { utama = indeksServerSoal(kelas); }
+  let mulai = utama;
+  if (gasSoalOverride && gasSoalOverride.asal === utama && Date.now() < gasSoalOverride.sampai) mulai = gasSoalOverride.idx;
+
+  const urutan = [];
   for (let n = 0; n < total; n++) {
-    const idx = (gasSoalIdx + n) % total;
+    const i = (mulai + n) % total;
+    if (gasUrlValid(GAS_URL_SOAL_LIST[i])) urutan.push(i);
+  }
+  if (!urutan.length) throw new Error('Belum ada URL server soal yang valid');
+  const maks = Math.min(opsi.maksPercobaan || URUTAN_PERCOBAAN_SERVER.length, URUTAN_PERCOBAAN_SERVER.length);
+
+  let lastErr = null;
+  for (let n = 0; n < maks; n++) {
+    const idx = urutan[Math.min(URUTAN_PERCOBAAN_SERVER[n], urutan.length - 1)];
+    let gagal = null;
     try {
       const data = await gasFetchOne(GAS_URL_SOAL_LIST[idx], action, params);
-      if (isGasQuotaError(data) && n < total - 1) {
-        lastErr = new Error(data.error || data.message || 'Kuota Apps Script penuh');
-        console.warn(`[GAS] Server #${idx + 1} penuh, pindah ke server berikutnya...`);
-        continue;
+      if (isGasQuotaError(data) && n < maks - 1) {
+        gagal = new Error(data.error || data.message || 'Kuota Apps Script penuh');
+      } else {
+        if (idx !== utama) {
+          gasSoalOverride = { asal: utama, idx, sampai: Date.now() + 60000 };
+          console.info(`[GAS] Server utama #${utama + 1} bermasalah, sementara memakai #${idx + 1}`);
+        } else { gasSoalOverride = null; }
+        /* Notifikasi bila server yang melayani soal berganti di tengah ujian */
+        const sebelumnya = gasServerAktif;
+        gasServerAktif = idx;
+        perbaruiChipServer(utama);
+        if (kodeMapelAktif && sebelumnya !== null && sebelumnya !== idx) {
+          if (idx !== utama) toast('warn', 'Pindah Server Soal', 'Server ' + (sebelumnya + 1) + ' sibuk. Soal kini dilayani Server ' + (idx + 1) + '.', 5000);
+          else toast('info', 'Kembali ke Server Utama', 'Soal kini dilayani Server ' + (idx + 1) + '.', 4000);
+        }
+        return data;
       }
-      if (idx !== gasSoalIdx) {
-        gasSoalIdx = idx;
-        try { sessionStorage.setItem('gasSoalIdx', String(idx)); } catch (e) {}
-        console.info(`[GAS] Sekarang memakai server soal #${idx + 1}`);
-      }
-      return data;
-    } catch (err) {
-      lastErr = err;
-      console.warn(`[GAS] Server #${idx + 1} gagal (${err.message}), mencoba server berikutnya...`);
+    } catch (err) { gagal = err; }
+
+    lastErr = gagal;
+    console.warn(`[GAS] Percobaan ${n + 1}/${maks} ke server #${idx + 1} gagal (${gagal.message})`);
+    if (n < maks - 1) {
+      gasRetryInfo(n + 2, maks);
+      await tidur(jedaBackoff(n));            // backoff + jitter
     }
   }
   throw lastErr || new Error('Semua server soal tidak dapat dihubungi');
@@ -1265,7 +1438,7 @@ function restoreSession(sesi) {
   document.getElementById('txt-mapel-badge').textContent = mataPelajaranAktif;
   const sc = document.getElementById('submit-card'); sc.classList.remove('show', 'animate-in');
   document.getElementById('pass-selesai').value = '';
-  showSessionChip(true); renderPalette(); showPage('hal-soal'); renderQuestion(currentIdx); mulaiPemeriksaVersi();
+  showSessionChip(true); { const u = indeksServerSoal(siswaAktif['kelas']); if (gasServerAktif === null) gasServerAktif = u; perbaruiChipServer(u); } renderPalette(); showPage('hal-soal'); renderQuestion(currentIdx); mulaiPemeriksaVersi();
   window.scrollTo(0, 0);
   toast('success', '▶ Sesi Dilanjutkan', Object.keys(jawaban).length + ' jawaban berhasil dipulihkan.');
 }
@@ -1275,6 +1448,7 @@ async function prosesLogin(kode, password) {
   const btn = document.getElementById('btn-mulai');
   btn.disabled = true; btn.innerHTML = '<div class="spinner"></div> Memuat soal...';
   try {
+    await tidur(Math.random() * 1500);   // jitter 0–1,5 detik: siswa yang menekan Mulai bersamaan tidak menembak serentak
     const res = await muatDaftarSoal(kode, password);
     if (!res.success) { toast('error', 'Gagal', res.message || 'Tidak dapat memuat soal.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; return; }
     soalList = res.soalList || []; acakPilihanAktif = res.acakPilihan !== false; prefetchMap = {}; prefetching.clear(); jawaban = {}; currentIdx = 0; submitCardShown = false;
@@ -1287,8 +1461,8 @@ async function prosesLogin(kode, password) {
     document.getElementById('txt-mapel-badge').textContent = mataPelajaranAktif;
     const sc = document.getElementById('submit-card'); sc.classList.remove('show', 'animate-in');
     document.getElementById('pass-selesai').value = '';
-    showSessionChip(false); renderPalette(); showPage('hal-soal'); renderQuestion(0); mulaiPemeriksaVersi();
-    window.scrollTo(0, 0); toast('success', 'Ujian Dimulai!', soalList.length + ' soal siap dikerjakan.');
+    showSessionChip(false); perbaruiChipServer(indeksServerSoal(siswaAktif && siswaAktif['kelas'])); renderPalette(); showPage('hal-soal'); renderQuestion(0); mulaiPemeriksaVersi();
+    window.scrollTo(0, 0); toast('success', 'Ujian Dimulai!', soalList.length + ' soal siap dikerjakan.' + (gasServerAktif !== null ? ' Soal dimuat dari Server ' + (gasServerAktif + 1) + '.' : ''), 5000);
   } catch (_) { toast('error', 'Gagal Memuat Soal', 'Terjadi kesalahan koneksi.'); btn.disabled = false; btn.innerHTML = 'Masuk ke Ruang Ujian'; }
 }
 
@@ -1387,15 +1561,28 @@ function prefetchSoal(idx) {
    dan sebelum kirim jawaban) versi soal-soal itu dicocokkan dengan server dalam SATU permintaan.
    Bila pengawas mengubah isi / pilihan / kunci, jawaban soal tsb dihapus dan siswa menjawab ulang.
    ═══════════════════════════════════════════════════ */
-const INTERVAL_CEK_VERSI = 30000;
+const INTERVAL_CEK_VERSI = 30000;   // tetap 30 detik → perubahan soal tetap cepat terdeteksi
+const JITTER_CEK_VERSI   = 10000;   // + acak 0–10 detik per siswa agar request tidak serempak
 let _timerCekVersi = null, _cekVersiJalan = false;
 
 function mulaiPemeriksaVersi() {
   stopPemeriksaVersi();
-  _timerCekVersi = setInterval(() => { if (!document.hidden && navigator.onLine) periksaPembaruanSoal(); }, INTERVAL_CEK_VERSI);
+  jadwalkanCekVersi(true);
 }
-function stopPemeriksaVersi() { if (_timerCekVersi) { clearInterval(_timerCekVersi); _timerCekVersi = null; } }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && _timerCekVersi) periksaPembaruanSoal(); });
+function jadwalkanCekVersi(pertama) {
+  /* Pengecekan pertama disebar acak 3–30 detik; berikutnya 30 detik + jitter 0–10 detik */
+  const dasar = pertama ? Math.max(3000, Math.random() * INTERVAL_CEK_VERSI) : INTERVAL_CEK_VERSI;
+  const tunda = dasar + Math.random() * JITTER_CEK_VERSI;
+  const id = setTimeout(async () => {
+    if (_timerCekVersi !== id) return;                       // sudah dihentikan / diganti
+    try { if (!document.hidden && navigator.onLine) await periksaPembaruanSoal(); } catch (_) {}
+    if (_timerCekVersi === id) jadwalkanCekVersi(false);
+  }, tunda);
+  _timerCekVersi = id;
+}
+function stopPemeriksaVersi() { if (_timerCekVersi) { clearTimeout(_timerCekVersi); _timerCekVersi = null; } }
+/* Tab kembali aktif → cek ulang, dengan jeda acak 0–3 detik */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && _timerCekVersi) setTimeout(periksaPembaruanSoal, Math.random() * 3000); });
 
 /* Mengembalikan jumlah soal yang ternyata sudah diperbarui (0 bila tidak ada / gagal cek) */
 async function periksaPembaruanSoal() {
@@ -1405,7 +1592,7 @@ async function periksaPembaruanSoal() {
   if (!ids.length) return 0;
   _cekVersiJalan = true;
   try {
-    const res = await gasGet('cekVersiSoal', { kode: kodeMapelAktif, password: passwordMulaiAktif, ids: ids.join(',') });
+    const res = await gasGet('cekVersiSoal', { kode: kodeMapelAktif, password: passwordMulaiAktif, ids: ids.join(',') }, null, { maksPercobaan: 2 });
     if (!res || !res.success || !res.versi) return 0;
     const berubah = [];
     soalList.forEach((s, i) => {

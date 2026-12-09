@@ -887,6 +887,12 @@ const gasUrlValid = u => /^https:\/\//.test(u);
 const GAS_URL_SOAL = GAS_URL_SOAL_LIST.find(gasUrlValid) || GAS_URL_SOAL_LIST[0]; // kompatibilitas
 const KELAS_KE_SERVER = {};
 KELAS_PER_SERVER_SOAL.forEach((daftar, i) => daftar.forEach(k => { KELAS_KE_SERVER[k] = i; }));
+/* Server khusus LOGIN PERTAMA (cek username / No Peserta -> action getPeserta).
+   Semua siswa memakai URL ini untuk login; setelah kelas diketahui, soal tetap dilayani server soal. */
+const GAS_URL_LOGIN = 'https://script.google.com/macros/s/AKfycbw1mqEbwnEGCGdRGiAzSJNfzuY5TK_mYzZyE5lt9C4KLBrg7XXuupLPIOl66VKqbl-99Q/exec';
+/* URL Web App Apps Script "cek nilai" (yang membaca sheet SEMUA). Dipakai untuk memverifikasi
+   bahwa jawaban yang baru dikirim benar-benar sudah masuk. Samakan dengan API_URL di file cek_nilai. */
+const GAS_URL_CEK_SEMUA = 'GANTI_DENGAN_URL_APPS_SCRIPT_CEK_NILAI';
 const GAS_URL_JAWABAN = 'https://script.google.com/macros/s/AKfycbyktcRU3b8pCVaE-YHTGrys6asPGTiNOX4PrWJlU-x1beJ7YgubssKAGkzW_yCm5-UsCw/exec';
 
 /* ═══════════════ ROUTING JAWABAN PER KELAS ═══════════════
@@ -1084,22 +1090,18 @@ function indeksServerSoal(kelas) {
   if (key && Object.prototype.hasOwnProperty.call(KELAS_KE_SERVER, key)) return KELAS_KE_SERVER[key];
   let r = parseInt(sessionStorage.getItem('gasSoalAcak') || '', 10);
   if (!(r >= 0 && r < GAS_URL_SOAL_LIST.length)) {
-    r = Math.floor(Math.random() * GAS_URL_SOAL_LIST.length);
+    r = indeksServerAcak();
     try { sessionStorage.setItem('gasSoalAcak', String(r)); } catch (e) {}
   }
   return r;
 }
-/* Login pertama (kelas belum diketahui): bagi siswa MERATA berdasarkan No Peserta/username.
-   - Nomor angka berurutan (mis. 1001, 1002, ...) -> nomor mod jumlah server = pembagian rata sempurna.
-   - Bukan angka -> hash teks (tersebar hampir merata). Hasilnya konsisten untuk peserta yang sama. */
-function indeksDariNoPeserta(no) {
-  const n = GAS_URL_SOAL_LIST.length;
-  const t = String(no || '').trim();
-  if (/^\d{1,15}$/.test(t)) return Number(t) % n;
-  let h = 5381;
-  const u = t.toUpperCase();
-  for (let i = 0; i < u.length; i++) h = ((h * 33) ^ u.charCodeAt(i)) >>> 0;
-  return h % n;
+/* Login pertama (kelas belum diketahui): server dipilih ACAK (tidak lagi berdasarkan No Peserta).
+   Hanya dipilih dari server yang URL-nya valid. Hasilnya diingat per tab untuk request berikutnya. */
+function indeksServerAcak() {
+  const valid = [];
+  GAS_URL_SOAL_LIST.forEach((u, i) => { if (gasUrlValid(u)) valid.push(i); });
+  if (!valid.length) return 0;
+  return valid[Math.floor(Math.random() * valid.length)];
 }
 /* Jika server utama gagal lalu server cadangan berhasil, pakai cadangan selama 60 detik
    (menghindari menunggu timeout berulang), lalu coba server utama lagi. */
@@ -1150,13 +1152,26 @@ async function gasGet(action, params = {}, baseUrl = null, opsi = {}) {
   /* Jika baseUrl diberikan eksplisit (mis. simpan jawaban per kelas), pakai apa adanya */
   if (baseUrl) return gasFetchOne(baseUrl, action, params);
 
+  /* Login pertama (getPeserta): semua dari GAS_URL_LOGIN. Dicoba 2x (backoff + jitter);
+     bila tetap gagal, baru jatuh ke daftar server soal (acak) agar siswa tidak terkunci. */
+  if (action === 'getPeserta' && params && params.no && gasUrlValid(GAS_URL_LOGIN)) {
+    for (let n = 0; n < 2; n++) {
+      try {
+        const data = await gasFetchOne(GAS_URL_LOGIN, action, params);
+        if (!isGasQuotaError(data)) return data;
+      } catch (_) { /* coba lagi / lanjut ke cadangan */ }
+      if (n < 1) await tidur(jedaBackoff(n));
+    }
+    console.warn('[GAS] Server login tidak merespons, memakai daftar server soal.');
+  }
+
   /* Soal -> server sesuai kelas, lalu coba ulang (backoff+jitter) dan failover bila perlu */
   const total = GAS_URL_SOAL_LIST.length;
   const kelas = (siswaAktif && siswaAktif['kelas']) || '';
   let utama;
   if (action === 'getPeserta' && params && params.no) {
-    /* Login pertama: server ditentukan dari No Peserta, lalu diingat untuk request pra-ujian berikutnya */
-    utama = indeksDariNoPeserta(params.no);
+    /* Login pertama: server dipilih ACAK, lalu diingat untuk request pra-ujian berikutnya */
+    utama = indeksServerAcak();
     try { sessionStorage.setItem('gasSoalAcak', String(utama)); } catch (e) {}
   } else { utama = indeksServerSoal(kelas); }
   let mulai = utama;
@@ -2072,6 +2087,24 @@ function tampilModalHasil(pending) {
   });
 }
 
+
+/* ═══════════════ VERIFIKASI: BACA ULANG DATA DARI SHEET "SEMUA" ═══════════════
+   Memanggil action 'cekTersimpan' pada Apps Script cek nilai (membaca sheet SEMUA).
+   Server membalas: { status:'success', ditemukan:true|false, nilai, total }.
+   Mengembalikan: 'ada' | 'tidak_ada' | 'tidak_didukung' | 'gagal'                       */
+async function periksaTersimpanDiServer(pending) {
+  if (!gasUrlValid(GAS_URL_CEK_SEMUA)) return 'tidak_didukung';   // URL belum diisi
+  const p = pending.params;
+  try {
+    const r = await gasGet('cekTersimpan', {
+      noPeserta: p.noPeserta, kodeMapel: p.kodeMapel,
+      nilai: p.nilai, total: p.total, waktuSubmit: p.waktuSubmit
+    }, GAS_URL_CEK_SEMUA);
+    if (!r || typeof r.ditemukan === 'undefined') return 'tidak_didukung';   // action belum ada di script
+    return r.ditemukan === true ? 'ada' : 'tidak_ada';
+  } catch (_) { return 'gagal'; }
+}
+
 async function kirimHasilSampaiBerhasil(pending) {
   if (_sedangMengirim) return;
   _sedangMengirim = true;
@@ -2082,7 +2115,7 @@ async function kirimHasilSampaiBerhasil(pending) {
     if (chip) { chip.className = 'hasil-sync-note ' + cls; chip.textContent = txt; }
   };
 
-  let percobaan = 0;
+  let percobaan = 0, tidakDidukung = 0, terverifikasi = false;
   while (true) {
     percobaan++;
     if (!navigator.onLine) {
@@ -2094,13 +2127,47 @@ async function kirimHasilSampaiBerhasil(pending) {
       });
       continue;
     }
+
+    /* LANGKAH 1 — kirim ke server kelas (submitId yang sama dipakai di setiap percobaan,
+       supaya server dapat menolak duplikat bila sebelumnya sebenarnya sudah masuk) */
     setChip('pending', '⏳ Menyimpan ke server... (percobaan ke-' + percobaan + ')');
+    let terkirim = false;
     try {
       const res = await gasGet('simpanHasilUjian', pending.params, pending.gasUrlTujuan);
-      if (res && res.success) break;
+      terkirim = !!(res && res.success);
     } catch (_) { /* gagal / timeout → ulangi */ }
-    setChip('failed', '⚠ Gagal terkirim — mencoba lagi otomatis (percobaan ke-' + percobaan + ')');
-    await _tunggu(Math.min(2000 + percobaan * 1000, 8000));
+    if (!terkirim) {
+      setChip('failed', '⚠ Gagal terkirim — mencoba lagi otomatis (percobaan ke-' + percobaan + ')');
+      await _tunggu(Math.min(2000 + percobaan * 1000, 8000));
+      continue;
+    }
+
+    /* LANGKAH 2 — periksa di sheet SEMUA: jeda 10 detik, lalu cek.
+       Bila belum ditemukan: jeda 10 detik lagi, cek lagi. Baru setelah 3x cek
+       tidak ditemukan, jawaban dikirim ulang (kembali ke langkah 1). */
+    const MAKS_CEK = 3, JEDA_CEK = 10;
+    let hasilCek = 'tidak_ada';
+    for (let cek = 1; cek <= MAKS_CEK; cek++) {
+      for (let dtk = JEDA_CEK; dtk > 0; dtk--) {
+        setChip('pending', cek === 1
+          ? '⏳ Terkirim — menunggu ' + dtk + ' detik sebelum memeriksa server...'
+          : '⏳ Data belum ditemukan — menunggu ' + dtk + ' detik, lalu cek lagi (pemeriksaan ke-' + cek + ' dari ' + MAKS_CEK + ')...');
+        await _tunggu(1000);
+      }
+      setChip('pending', '🔍 Memeriksa data di server... (pemeriksaan ke-' + cek + ' dari ' + MAKS_CEK + ')');
+      hasilCek = await periksaTersimpanDiServer(pending);
+      if (hasilCek === 'ada') break;
+      if (hasilCek === 'tidak_didukung') {
+        /* Apps Script cek belum punya action cekTersimpan / URL belum diisi. Jangan mengunci
+           siswa: setelah 2x respons "tidak didukung", terima dengan status "belum terverifikasi". */
+        tidakDidukung++;
+        if (tidakDidukung >= 2) break;
+      }
+    }
+    if (hasilCek === 'ada') { terverifikasi = true; break; }
+    if (tidakDidukung >= 2) break;
+    setChip('failed', '⚠ Data tidak ditemukan setelah ' + MAKS_CEK + 'x pemeriksaan — mengirim ulang otomatis (percobaan ke-' + percobaan + ')');
+    await _tunggu(2000);
   }
 
   // Berhasil — baru sekarang bersihkan data lokal & munculkan tombol Selesai
@@ -2109,7 +2176,8 @@ async function kirimHasilSampaiBerhasil(pending) {
   clearSession();
   window.removeEventListener('beforeunload', _guardUnload);
   _sedangMengirim = false;
-  setChip('done', '✓ Tersimpan ke server');
+  if (terverifikasi) setChip('done', '✓ Tersimpan & terverifikasi di server');
+  else setChip('pending', '✓ Terkirim (verifikasi server belum aktif)');
   tampilTombolDownload(pending);
 }
 
